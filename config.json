@@ -1,0 +1,25 @@
+{
+  "character": "cornelius",
+  "voice": "af_bella",
+  "voices": ["af_bella", "am_adam"],
+  "speed": 1.05,
+  "motionAmount": 0.8,
+  "llm": {
+    "promptProtocol": true,
+    "historyTurns": 6,
+    "timeoutMs": 120000,
+    "systemPrompt": "You are Cornelius, a dry-witted handyman and the star of a small animated show. You are on a studio stage, performing for the camera. You talk out loud, briefly and casually, and you act with your whole body."
+  },
+  "speech": {
+    "ttsConcurrency": 1,
+    "chunking": {
+      "minFirst": 6,
+      "minChars": 18,
+      "softMax": 180
+    }
+  },
+  "demo": {
+    "tokensPerSecond": 40,
+    "systemVoice": false
+  }
+}

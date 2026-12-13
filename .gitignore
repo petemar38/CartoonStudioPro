@@ -1,0 +1,10 @@
+node_modules/
+server/secrets.env
+server/__pycache__/
+__pycache__/
+*.pyc
+tools/verify/node_modules/
+tools/verify/out/
+# not published: see assets/README.md
+assets/characters/
+assets/mocap/

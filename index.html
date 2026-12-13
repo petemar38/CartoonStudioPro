@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-gB2Jox7UETAA0hIUyDydweE3XiP47xsOcFmb+wcMIIo='; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob: data:; connect-src 'self'; font-src 'self'; worker-src 'self' blob:">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Cornelius Studio v4</title>
+  <link rel="icon" href="./studio/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./studio/styles.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/build/three.module.js",
+        "three/addons/": "./vendor/three/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <header id="topbar">
+    <div class="brand"><span id="status-dot"></span><strong>CORNELIUS STUDIO</strong><span class="version">v4</span></div>
+    <div id="mode-label">STARTING</div>
+    <div id="status" role="status" aria-live="polite">Loading…</div>
+    <button id="debug-toggle" title="Debug actions (`)" aria-controls="debug-drawer" aria-expanded="false">Debug</button>
+  </header>
+
+  <main id="workspace">
+    <section id="viewport" aria-label="Stage">
+      <div id="loading">Setting up the stage…</div>
+      <div id="reasoning" aria-live="off"></div>
+      <div id="caption" aria-live="polite"></div>
+      <div id="viewport-hint">Drag to orbit · scroll to zoom · right-drag to pan · ` for debug actions</div>
+      <pre id="hud" hidden></pre>
+      <aside id="debug-drawer" aria-label="Debug actions" hidden></aside>
+    </section>
+
+    <aside id="panel">
+      <section class="block" id="director-block">
+        <h2>Director</h2>
+        <label class="field">Language model
+          <select id="provider"></select>
+        </label>
+        <p id="provider-note" class="note"></p>
+        <label class="field">Direction
+          <textarea id="prompt" rows="3" placeholder="Tell Cornelius what to do or say. Ctrl+Enter asks the model."></textarea>
+        </label>
+        <div class="row">
+          <button id="ask" class="primary" title="Ask the language model (Ctrl+Enter)">Ask</button>
+          <button id="speak" title="Speak the text as it is, without the language model">Say it</button>
+          <button id="stop" title="Stop everything (Esc)" disabled>Stop</button>
+        </div>
+        <label class="check"><input type="checkbox" id="show-reasoning"> Show the model's reasoning</label>
+      </section>
+
+      <section class="block" id="bench-block">
+        <h2>Test bench</h2>
+        <label class="field">Scene
+          <select id="scene"></select>
+        </label>
+        <label class="field">Beats (puppet protocol JSON)
+          <textarea id="beats-json" rows="9" spellcheck="false"></textarea>
+        </label>
+        <div class="row">
+          <button id="perform" title="Perform the beats above">Perform JSON</button>
+          <button id="play-scene" title="Stream the scene token by token, as a model would">Stream scene</button>
+          <button id="demo" title="All demo scenes, one after the other, with no server">All demos</button>
+        </div>
+        <label class="check"><input type="checkbox" id="use-tts"> Use the speech server (Kokoro)</label>
+      </section>
+
+      <section class="block" id="character-block">
+        <h2>Character</h2>
+        <label class="field">On stage
+          <select id="character"></select>
+        </label>
+        <p id="character-note" class="note"></p>
+        <label class="field">Voice
+          <select id="voice"></select>
+        </label>
+        <label class="field slider">Idle motion <span id="motion-value">80%</span>
+          <input type="range" id="motion" min="0" max="1.5" step="0.05" value="0.8">
+        </label>
+        <label class="check"><input type="checkbox" id="glasses"> Glasses</label>
+      </section>
+
+      <section class="block" id="log-block">
+        <h2>Warnings</h2>
+        <ol id="warnings"></ol>
+      </section>
+    </aside>
+  </main>
+
+  <script type="module" src="./studio/app.js"></script>
+</body>
+</html>

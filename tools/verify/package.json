@@ -1,0 +1,12 @@
+{
+  "name": "cornelius-studio-v4-verify",
+  "private": true,
+  "type": "module",
+  "description": "Optional headless-Chrome checks of the studio page. Not needed to run the studio or the unit tests.",
+  "scripts": {
+    "e2e": "node stage-e2e.mjs"
+  },
+  "dependencies": {
+    "playwright-core": "1.63.0"
+  }
+}

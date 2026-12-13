@@ -1,0 +1,26 @@
+{
+  "name": "cornelius-studio-v4",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Cornelius Studio v4: the avatar's puppet and beat protocol on a studio stage.",
+  "type": "module",
+  "scripts": {
+    "test": "node scripts/run-tests.js",
+    "test:server": "python3 -m unittest discover -s tests/server",
+    "e2e": "node tools/verify/stage-e2e.mjs",
+    "dev": "node scripts/dev-server.js",
+    "dev:mock": "node scripts/dev-server.js --mock",
+    "mock:servers": "node scripts/mock-servers.js",
+    "vendor:three": "node scripts/vendor-three.js",
+    "csp": "node scripts/update-csp.js",
+    "inspect:rig": "node scripts/inspect-rig.js",
+    "analyze:mocap": "node scripts/analyze-mocap.js",
+    "protocol:print": "node scripts/print-protocol.js"
+  },
+  "devDependencies": {
+    "three": "0.180.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
