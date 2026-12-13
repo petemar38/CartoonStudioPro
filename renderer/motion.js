@@ -21,8 +21,19 @@ const SWAY_SCALE = 0.4;
 const C = CHANNEL_INDEX;
 const TWO_PI = Math.PI * 2;
 
-function randomBetween(min, max) {
-  return min + Math.random() * (max - min);
+/**
+ * A small seeded random source (mulberry32): same seed, same sequence, on every
+ * machine. The bake uses it so idle blinks, gaze and gestures are reproducible.
+ */
+export function seededRandom(seed = 1) {
+  let state = (Number(seed) >>> 0) || 1;
+  return () => {
+    state = (state + 0x6D2B79F5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }
 
 function finiteOr(value, fallback) {
@@ -40,11 +51,13 @@ function channelsFor(key) {
 export class ProceduralMotion {
   /**
    * @param root     the loaded FBX root, still in its rest pose
-   * @param options  { mesh, profile } passed on to PuppetController
+   * @param options  { mesh, profile, random } passed on to PuppetController;
+   *                 random is a () => [0,1) source for idle timing (default Math.random)
    */
   constructor(root, options = {}) {
     this.puppet = new PuppetController(root, options);
     this.profile = options.profile || mocapProfile;
+    this.random = typeof options.random === 'function' ? options.random : Math.random;
     this.bones = new Map();
     root.traverse((node) => { if (node.isBone) this.bones.set(node.name, node); });
     this.offsetQuaternion = new THREE.Quaternion();
@@ -58,9 +71,9 @@ export class ProceduralMotion {
     this.breath = { hz: this.profile?.breathing?.hz || 0.4, channels: expand(this.profile?.breathing?.channels, BREATH_SCALE) };
     this.sway = { hz: this.profile?.sway?.hz || 0.2, channels: expand(this.profile?.sway?.channels, SWAY_SCALE) };
     this.breathPhase = 0;
-    this.swayPhase = Math.random() * TWO_PI;
+    this.swayPhase = this.random() * TWO_PI;
 
-    this.nextBlink = randomBetween(1.2, 3.2);
+    this.nextBlink = this.between(1.2, 3.2);
     this.blinkElapsed = -1;
     this.nextGaze = 0;
     this.gazeTarget = { x: 0, y: 0 };
@@ -72,6 +85,10 @@ export class ProceduralMotion {
     this.energy = 1;
     this.thinking = 0;
     this.clock = 0;
+  }
+
+  between(min, max) {
+    return min + this.random() * (max - min);
   }
 
   /** Legacy hook: rotate a bone by Euler radians in its parent's frame. */
@@ -116,7 +133,7 @@ export class ProceduralMotion {
       blink = Math.sin(Math.min(1, progress) * Math.PI);
       if (progress >= 1) {
         this.blinkElapsed = -1;
-        this.nextBlink = randomBetween(2.1, 5.4);
+        this.nextBlink = this.between(2.1, 5.4);
         blink = 0;
       }
     }
@@ -124,9 +141,9 @@ export class ProceduralMotion {
     // ---- gaze ------------------------------------------------------------------
     this.nextGaze -= dt;
     if (this.nextGaze <= 0) {
-      this.gazeTarget.x = randomBetween(-0.65, 0.65);
-      this.gazeTarget.y = randomBetween(-0.3, 0.35);
-      this.nextGaze = randomBetween(1.8, 4.6);
+      this.gazeTarget.x = this.between(-0.65, 0.65);
+      this.gazeTarget.y = this.between(-0.3, 0.35);
+      this.nextGaze = this.between(1.8, 4.6);
     }
     const gazeDamping = 1 - Math.exp(-dt * 3.8);
     // While the model is reasoning Cornelius looks up and away, like someone thinking.
@@ -138,8 +155,8 @@ export class ProceduralMotion {
     // ---- small conversational gesture -----------------------------------------
     this.nextGesture -= dt;
     if (this.nextGesture <= 0) {
-      this.gestureTarget = randomBetween(-1, 1) * (speaking ? 1 : 0.3);
-      this.nextGesture = randomBetween(speaking ? 1.4 : 4, speaking ? 3.4 : 8);
+      this.gestureTarget = this.between(-1, 1) * (speaking ? 1 : 0.3);
+      this.nextGesture = this.between(speaking ? 1.4 : 4, speaking ? 3.4 : 8);
     }
     this.gesture += (this.gestureTarget - this.gesture) * (1 - Math.exp(-dt * 2.2));
 

@@ -13,7 +13,7 @@ nothing to `pip install`.
 /home/user/dsh/studiov4     (this repo, with assets/ and vendor/; no npm install needed on the box)
 ```
 
-From the workstation, copy it the way you push v3, or `scp -r studiov4 user@linuxbox.local:/home/user/dsh/`.
+From the workstation, copy it the way you push v3, or `scp -r studiov4 <user>@<host>:<path>/`.
 
 ## 2. Hook it into audio_server.py
 

@@ -81,6 +81,12 @@ export const CAMERA_VIEWS = Object.freeze({
  *   clearWarnings()
  *   download(name, blobOrText, type?)
  *   toggleHud() -> boolean
+ *   production           studio/production.js (script, speech cache, bake, track)
+ *   sampleScript         beats the "Load sample script" action puts in the script
+ *   timeline()           the Timeline, once it exists
+ *   exportVideo({ size, filename }) -> { frames, size, url, audioMissing }
+ *   audioPanel(), audioPlayback()   the audio panel and playback, once they exist
+ *   saveProject(name?) -> { filename, size }, openProject(filename?), refreshProjects(), projectStore
  * }
  */
 export function createDebugActions(api) {
@@ -148,6 +154,91 @@ export function createDebugActions(api) {
     },
   });
   add({ id: 'llm.hello', group: 'Model', label: 'Ask the selected model', offline: false, run: () => api.ask('Say hello to the camera and wave.') });
+
+  // ---- script, bake, timeline ------------------------------------------------------------------------
+  add({ id: 'script.sample', group: 'Script', label: 'Load sample script', title: 'Four beats: wave, shrug on a word, chin, nose', run: async () => { api.production.script.replaceAll(api.sampleScript); return { ok: true, beats: api.production.script.length }; } });
+  add({ id: 'script.print', group: 'Script', label: 'Script to console', run: async () => { const beats = api.production.script.list(); console.info('[studio] script', JSON.stringify(beats, null, 1)); return { ok: true, beats: beats.length, revision: api.production.script.revision }; } });
+  add({
+    id: 'script.resolve', group: 'Script', label: 'Resolve speech', title: 'Synthesise every sentence the script needs; unchanged ones come from the cache',
+    run: async () => {
+      if (!api.production.script.length) api.production.script.replaceAll(api.sampleScript);
+      const report = await api.production.resolve();
+      return { ok: report.ok, total: report.total, cached: report.cached, fresh: report.fresh, failed: report.failed, errors: report.errors.slice(0, 3) };
+    },
+  });
+  add({
+    id: 'script.bake', group: 'Script', label: 'Bake script', title: 'Resolve speech, bake the pose track, show it on the stage',
+    run: async () => {
+      if (!api.production.script.length) api.production.script.replaceAll(api.sampleScript);
+      const { stats, speech } = await api.production.bake();
+      api.production.show();
+      return { ok: stats.unresolved.length === 0, frames: stats.frames, seconds: Number(stats.seconds.toFixed(2)), ms: Math.round(stats.ms), bytes: stats.bytes, speechNew: speech.fresh, speechCached: speech.cached };
+    },
+  });
+  add({
+    id: 'script.play', group: 'Script', label: 'Play bake', title: 'Play the baked track from the start',
+    run: async () => {
+      if (!api.production.track) return { ok: false, error: 'Nothing is baked: run "Bake script" first.' };
+      if (!api.actor.playback) api.production.show();
+      return { ok: api.actor.play({ from: 0 }), duration: Number(api.production.track.duration.toFixed(2)) };
+    },
+  });
+  add({ id: 'script.pause', group: 'Script', label: 'Pause bake', run: async () => { api.actor.pause(); return { ok: true, time: api.actor.playback?.time ?? null }; } });
+  add({
+    id: 'script.scrub', group: 'Script', label: 'Scrub to the middle', title: 'Pose the character at half the track, by lookup',
+    run: async () => {
+      if (!api.production.track) return { ok: false, error: 'Nothing is baked: run "Bake script" first.' };
+      if (!api.actor.playback) api.production.show();
+      api.actor.pause(); api.actor.seek(api.production.track.duration / 2);
+      return { ok: true, time: Number(api.actor.playback.time.toFixed(2)) };
+    },
+  });
+  add({ id: 'script.live', group: 'Script', label: 'Back to live puppet', run: async () => { api.production.hide(); return { ok: true }; } });
+
+  // ---- audio ---------------------------------------------------------------------------------------------
+  add({
+    id: 'audio.add-sfx', group: 'Audio', label: 'Add a stock sound at the playhead', title: 'Needs the stock sound list (the dev server or v3 provides it)',
+    run: async () => {
+      const panel = api.audioPanel();
+      const item = panel?.stock?.find((entry) => entry.category === 'sfx');
+      if (!item) return { ok: false, error: 'The server offers no stock sounds.' };
+      const id = panel.add(item);
+      return { ok: true, id, clips: api.production.audio.length };
+    },
+  });
+  add({ id: 'audio.clear', group: 'Audio', label: 'Clear the audio lane', run: async () => { for (const clip of [...api.production.audio]) api.production.removeAudio(clip.id); return { ok: true }; } });
+  add({
+    id: 'audio.state', group: 'Audio', label: 'Audio state to console',
+    run: async () => { const playback = api.audioPlayback(); const state = { context: playback?.context?.state || 'not started', clips: api.production.audio.length, speechClips: api.production.track?.speech.length ?? 0, sounding: playback?.sources.length ?? 0, position: playback?.position() }; console.info('[studio] audio', state); return { ok: true, ...state }; },
+  });
+
+  // ---- export ---------------------------------------------------------------------------------------------
+  add({
+    id: 'export.mp4', group: 'Export', label: 'Export a tiny MP4 (320 x 180)', title: 'Needs FFmpeg behind the export routes (the dev server uses the one on your PATH; v3 has its own)', offline: false,
+    run: async () => {
+      if (!api.production.track) { if (!api.production.script.length) api.production.script.replaceAll(api.sampleScript); await api.production.bake(); api.production.show(); }
+      const result = await api.exportVideo({ size: '320x180', filename: 'debug-export.mp4' });
+      return { ok: result.frames > 0, frames: result.frames, bytes: result.size, url: result.url, audioMissing: result.audioMissing.length };
+    },
+  });
+
+  // ---- projects ----------------------------------------------------------------------------------------
+  add({ id: 'project.save', group: 'Project', label: 'Save project', title: 'Saves under the name in the Script panel', run: async () => { const saved = await api.saveProject(); return { ok: true, filename: saved.filename, bytes: saved.size }; } });
+  add({ id: 'project.list', group: 'Project', label: 'List projects', run: async () => { const projects = await api.refreshProjects(); return { ok: true, projects: projects.map((p) => p.filename) }; } });
+  add({
+    id: 'project.roundtrip', group: 'Project', label: 'Save, reload, bake: identical?', title: 'Bakes, saves, opens the file again, bakes again and compares every frame',
+    run: async () => {
+      const { production } = api;
+      if (!production.script.length) production.script.replaceAll(api.sampleScript);
+      const first = (await production.bake()).track;
+      const saved = await api.saveProject('debug-roundtrip');
+      await api.openProject(saved.filename);
+      if (production.track) return { ok: false, error: 'A loaded project must not carry a bake.' };
+      const second = (await production.bake()).track;
+      production.show();
+      return { ok: first.equals(second), frames: second.frames, filename: saved.filename };
+    },
+  });
 
   // ---- camera ------------------------------------------------------------------------------------
   for (const [name, view] of Object.entries(CAMERA_VIEWS)) {

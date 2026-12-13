@@ -25,6 +25,7 @@
   </header>
 
   <main id="workspace">
+    <div id="stage-column">
     <section id="viewport" aria-label="Stage">
       <div id="loading">Setting up the stage…</div>
       <div id="reasoning" aria-live="off"></div>
@@ -33,6 +34,8 @@
       <pre id="hud" hidden></pre>
       <aside id="debug-drawer" aria-label="Debug actions" hidden></aside>
     </section>
+    <section id="timeline" aria-label="Timeline" hidden></section>
+    </div>
 
     <aside id="panel">
       <section class="block" id="director-block">
@@ -66,6 +69,46 @@
           <button id="demo" title="All demo scenes, one after the other, with no server">All demos</button>
         </div>
         <label class="check"><input type="checkbox" id="use-tts"> Use the speech server (Kokoro)</label>
+      </section>
+
+      <section class="block" id="script-block">
+        <h2>Script</h2>
+        <div class="row project-row">
+          <input id="project-name" type="text" placeholder="Project name" value="Untitled" aria-label="Project name">
+          <button id="project-save" title="Save the script, speech and stage as a v4 project">Save</button>
+        </div>
+        <div class="row project-row">
+          <select id="project-list" aria-label="Saved projects"></select>
+          <button id="project-open" title="Open the selected project (then Bake)">Open</button>
+        </div>
+        <div id="script-editor"></div>
+      </section>
+
+      <section class="block" id="audio-block">
+        <h2>Audio</h2>
+        <label class="check"><input type="checkbox" id="audio-on" checked> Sound while playing the bake</label>
+        <div class="mix" id="mixer"></div>
+        <div class="stock" id="stock" aria-label="Stock sounds"></div>
+        <div class="clips" id="audio-clips" aria-label="Clips on the audio lane"></div>
+        <p class="note" id="audio-note"></p>
+      </section>
+
+      <section class="block" id="export-block">
+        <h2>Export</h2>
+        <label class="field">Size
+          <select id="export-size">
+            <option value="854x480">480p (854 x 480)</option>
+            <option value="1280x720" selected>720p (1280 x 720)</option>
+            <option value="1920x1080">1080p (1920 x 1080)</option>
+            <option value="320x180">Tiny test (320 x 180)</option>
+          </select>
+        </label>
+        <div class="row">
+          <button id="export-mp4" class="primary" title="Render every frame of the bake and encode an MP4 with the mixed audio">Export MP4</button>
+          <a id="export-link" hidden target="_blank" rel="noopener">Download</a>
+        </div>
+        <progress id="export-progress" max="1" value="0" hidden></progress>
+        <p class="note" id="export-note"></p>
       </section>
 
       <section class="block" id="character-block">

@@ -7,6 +7,7 @@
 //
 // Everything the avatar did through Electron's main process goes through the
 // studio's own server instead: same origin, no keys in the page.
+import { captureFrame } from './capture.js';
 import { StageView } from './stage-view.js';
 import { Actor } from './actor.js';
 import { SpeechPlayer } from '../renderer/speech-player.js';
@@ -22,6 +23,13 @@ import { streamRequest } from '../core/http-stream.js';
 import { CHARACTERS, characterById, characterCapabilities } from '../core/characters.js';
 import { createDebugActions } from './debug-actions.js';
 import { mountDebugMenu } from './debug-menu.js';
+import { Production, SAMPLE_SCRIPT } from './production.js';
+import { Timeline } from './timeline.js';
+import { ScriptEditor } from './script-editor.js';
+import { ProjectStore } from './project.js';
+import { AudioPlayback, AudioSync, clipsOf } from './audio-lane.js';
+import { AudioPanel } from './audio-panel.js';
+import { ExportClient, exportMp4 } from './exporter.js';
 
 const $ = (selector) => document.querySelector(selector);
 const elements = {
@@ -31,7 +39,9 @@ const elements = {
   ask: $('#ask'), speak: $('#speak'), stop: $('#stop'), showReasoning: $('#show-reasoning'),
   scene: $('#scene'), beatsJson: $('#beats-json'), perform: $('#perform'), playScene: $('#play-scene'), demo: $('#demo'), useTts: $('#use-tts'),
   character: $('#character'), characterNote: $('#character-note'), voice: $('#voice'), motion: $('#motion'), motionValue: $('#motion-value'), glasses: $('#glasses'),
-  warnings: $('#warnings'),
+  warnings: $('#warnings'), timeline: $('#timeline'),
+  exportSize: $('#export-size'), exportButton: $('#export-mp4'), exportLink: $('#export-link'), exportProgress: $('#export-progress'), exportNote: $('#export-note'),
+  audioOn: $('#audio-on'), projectName: $('#project-name'), projectSave: $('#project-save'), projectList: $('#project-list'), projectOpen: $('#project-open'),
   debugToggle: $('#debug-toggle'), debugDrawer: $('#debug-drawer'), hud: $('#hud'),
 };
 
@@ -42,6 +52,13 @@ let director;
 let performer;
 let liveEngine;
 let demoEngine;
+let production;
+let timeline;
+let scriptEditor;
+let audioPlayback;
+let audioSync;
+let audioPanel;
+const projectStore = new ProjectStore();
 let providers = { default: null, providers: [] };
 let switching = false;
 let characterRun = 0;
@@ -480,6 +497,7 @@ function mountDebug() {
     setCharacter: switchCharacter, view, actor,
     providers: () => providers, reloadProviders: loadProviders, selectProvider,
     debugState, events: eventLog, clearWarnings, download, toggleHud,
+    production, sampleScript: SAMPLE_SCRIPT, timeline: () => timeline, projectStore, saveProject, openProject, refreshProjects, exportVideo, audioPanel: () => audioPanel, audioPlayback: () => audioPlayback,
   });
   return mountDebugMenu({
     actions, drawer: elements.debugDrawer, toggle: elements.debugToggle,
@@ -488,6 +506,94 @@ function mountDebug() {
 }
 
 // ---- interface -------------------------------------------------------------------------------------
+
+/** A project's stage: character, voice, idle motion. Unknown or missing values keep the current ones. */
+async function applyProjectStage(stage) {
+  if (stage.voice && [...elements.voice.options].some((option) => option.value === stage.voice)) elements.voice.value = stage.voice;
+  if (Number.isFinite(stage.motionAmount)) { elements.motion.value = String(stage.motionAmount); elements.motion.dispatchEvent(new Event('input')); }
+  if (stage.character && stage.character !== actor.character?.id) { try { await switchCharacter(stage.character); } catch (error) { addWarning(`The project's character could not be loaded: ${error.message}`); } }
+}
+
+async function refreshProjects(select = null) {
+  try {
+    const projects = await projectStore.list();
+    elements.projectList.replaceChildren(...projects.map((project) => { const option = document.createElement('option'); option.value = project.filename; option.textContent = project.filename.replace(/\.studio4\.json$/, ''); return option; }));
+    if (select) elements.projectList.value = select;
+    elements.projectOpen.disabled = projects.length === 0;
+    return projects;
+  } catch (error) {
+    elements.projectOpen.disabled = true;
+    setStatus(`Projects are not available: ${error.message}`, true);
+    return [];
+  }
+}
+
+async function saveProject(name = elements.projectName.value) {
+  const saved = await production.saveProject(projectStore, name);
+  await refreshProjects(saved.filename);
+  setStatus(`Saved ${saved.filename} (${(saved.size / 1024).toFixed(0)} KB)`);
+  return saved;
+}
+
+async function openProject(filename = elements.projectList.value) {
+  const project = await production.openProject(projectStore, filename);
+  elements.projectName.value = project.name;
+  setStatus(`Opened ${filename}. Bake to see it on the timeline.`);
+  return project;
+}
+
+/** The test bench text as a list of beats for the script (a beat list, or a payload with a beats array). */
+function normalizeBenchBeats(text) {
+  let value = JSON.parse(text);
+  if (value && !Array.isArray(value) && Array.isArray(value.beats)) value = value.beats;
+  return Array.isArray(value) ? value : [value];
+}
+
+/** Render the bake to an MP4 through the export routes: the actor is moved frame by frame, the stage draws each one. */
+let exporting = false;
+async function exportVideo({ size = elements.exportSize.value, filename = null } = {}) {
+  if (exporting) throw new Error('An export is already running.');
+  if (!production.track) throw new Error('Nothing is baked yet: bake the script first.');
+  const [width, height] = size.split('x').map(Number);
+  exporting = true;
+  const resume = { time: actor.playback?.time ?? 0, showing: Boolean(actor.playback) };
+  elements.exportButton.disabled = true; elements.exportLink.hidden = true; elements.exportProgress.hidden = false; elements.exportProgress.value = 0;
+  try {
+    if (!actor.playback) production.show();
+    actor.pause();
+    audioSync.setEnabled(false);
+    const decodeContext = new OfflineAudioContext(1, 1, 44100);
+    const result = await exportMp4({
+      track: production.track, audio: production.audio, mixer: audioPlayback.mixer, client: new ExportClient(), width, height,
+      filename: filename || `${(production.name || 'studio').replace(/[^\p{L}\p{N}._-]+/gu, '_')}.mp4`,
+      renderFrame: async (time) => { actor.seek(time); return captureFrame(view, { width, height }); },
+      decodeAudio: async (url) => {
+        const response = await fetch(url);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const buffer = await decodeContext.decodeAudioData(await response.arrayBuffer());
+        return { sampleRate: buffer.sampleRate, channels: Array.from({ length: Math.min(2, buffer.numberOfChannels) }, (_, c) => buffer.getChannelData(c)) };
+      },
+      onProgress: ({ phase, done, total }) => {
+        elements.exportProgress.value = phase === 'frames' ? (done / total) * 0.9 : phase === 'audio' ? 0.92 : done ? 1 : 0.95;
+        elements.exportNote.textContent = phase === 'frames' ? `Frame ${done} of ${total}` : phase === 'audio' ? 'Mixing the audio…' : done ? 'Done.' : 'Encoding…';
+      },
+    });
+    elements.exportLink.href = result.url; elements.exportLink.hidden = false; elements.exportLink.textContent = `Download ${result.filename} (${(result.size / 1048576).toFixed(1)} MB)`;
+    elements.exportNote.textContent = `${result.frames} frames at ${production.track.fps} fps${result.audioMissing.length ? `; ${result.audioMissing.length} sound file(s) could not be loaded and are missing from the mix` : ''}.`;
+    setStatus(`Exported ${result.filename}`);
+    return result;
+  } catch (error) {
+    elements.exportNote.textContent = error.message;
+    setStatus(error.message, true);
+    throw error;
+  } finally {
+    exporting = false;
+    audioSync.setEnabled(elements.audioOn?.checked ?? true);
+    elements.exportButton.disabled = false; elements.exportProgress.hidden = true;
+    actor.seek(resume.time);
+    if (!resume.showing) production.hide();
+  }
+}
 
 function showScene(id) {
   const scene = demoScene(id) || DEMO_SCENES[0];
@@ -511,6 +617,9 @@ function bindInterface() {
   elements.voice.value = localStorageGet('studiov4-voice') || config.voice || elements.voice.value;
   showScene(DEMO_SCENES[0].id);
 
+  elements.exportButton.addEventListener('click', () => exportVideo().catch(() => {}));
+  elements.projectSave.addEventListener('click', () => saveProject().catch((error) => setStatus(error.message, true)));
+  elements.projectOpen.addEventListener('click', () => openProject().catch((error) => setStatus(error.message, true)));
   elements.ask.addEventListener('click', () => askModel());
   elements.speak.addEventListener('click', () => speakText());
   elements.stop.addEventListener('click', () => stopAll());
@@ -601,6 +710,25 @@ async function boot() {
     await actor.init();
     applyCharacterUi(actor.character);
     buildPipeline();
+    production = new Production({
+      actor, tts, offlineMode: () => !elements.useTts.checked, voice, speed: speechRate,
+      chunking: config.speech?.chunking, fallback: offlineSpeech, baseUrl: new URL('../', import.meta.url).href,
+      stageState: () => ({ character: actor.character?.id, voice: voice(), speed: speechRate(), motionAmount: Number(elements.motion.value) }),
+      applyStage: applyProjectStage,
+    });
+    elements.timeline.hidden = false;
+    refreshProjects();
+    audioPlayback = new AudioPlayback({ createDecoder: () => new OfflineAudioContext(1, 1, 44100) });
+    const audioClips = () => clipsOf(production.track, production.audio);
+    audioSync = new AudioSync({ actor, playback: audioPlayback, getClips: audioClips });
+    timeline = new Timeline({ root: elements.timeline, production, actor, getClips: audioClips, onSelect: (id) => scriptEditor?.select(id, { fromTimeline: true }) });
+    audioPanel = new AudioPanel({ elements: { on: $('#audio-on'), mixer: $('#mixer'), stock: $('#stock'), clips: $('#audio-clips'), note: $('#audio-note') }, production, playback: audioPlayback, sync: audioSync, actor });
+    scriptEditor = new ScriptEditor({
+      root: $('#script-editor'), production,
+      onRebake: () => timeline.bake(),
+      onSelect: (id) => { timeline.select(id); const span = production.track?.beats.find((beat) => beat.id === id); if (span && actor.playback) actor.seek(span.start); },
+      importBench: () => { try { return normalizeBenchBeats(elements.beatsJson.value); } catch (error) { setStatus(`Test bench JSON: ${error.message}`, true); return null; } },
+    });
     await loadProviders();
     elements.loading.classList.add('hidden');
     elements.dot.classList.add('ready');
@@ -608,7 +736,7 @@ async function boot() {
     setStatus('Ready • the test bench and demos need no server');
     const debugMenu = mountDebug();
     window.studio = {
-      actor, view, director, performer,
+      actor, view, director, performer, production, timeline, scriptEditor, exportVideo, audioPlayback, audioSync, audioPanel,
       perform: performPayload, startDemo, ask: askModel, speak: speakText, stop: stopAll,
       setCharacter: switchCharacter, providers: () => providers,
       events: eventLog,

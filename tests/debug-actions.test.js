@@ -78,11 +78,20 @@ test('the action list covers every scene, gesture, expression, view and characte
   for (const expression of EXPRESSIONS) assert.ok(ids.includes(`face.${expression}`));
   for (const name of Object.keys(CAMERA_VIEWS)) assert.ok(ids.includes(`camera.${name}`));
   for (const character of CHARACTERS) assert.ok(ids.includes(`character.${character.id}`));
+  for (const id of ['script.sample', 'script.resolve', 'script.bake', 'script.play', 'script.pause', 'script.scrub', 'script.live', 'project.save', 'project.list', 'project.roundtrip', 'audio.add-sfx', 'audio.clear', 'audio.state', 'export.mp4']) assert.ok(ids.includes(id), id);
   for (const action of actions) {
     assert.match(action.id, /^[a-z]+\.[a-z0-9_-]+$/, action.id);
     assert.ok(action.group && action.label && typeof action.run === 'function', action.id);
   }
   // What needs a server says so; everything else works with the page alone.
   const online = actions.filter((action) => !action.offline).map((action) => action.id).sort();
-  assert.deepEqual(online, ['llm.hello', 'llm.mock', 'llm.providers', 'speech.check', 'speech.kokoro']);
+  assert.deepEqual(online, ['export.mp4', 'llm.hello', 'llm.mock', 'llm.providers', 'speech.check', 'speech.kokoro']);
+});
+
+test('the sample script is valid protocol with no warnings and every word anchor is spoken', async () => {
+  const { SAMPLE_SCRIPT } = await import('../studio/production.js');
+  const { Script } = await import('../studio/script.js');
+  const items = new Script([...SAMPLE_SCRIPT]).normalized();
+  assert.equal(items.length, SAMPLE_SCRIPT.length);
+  for (const item of items) assert.deepEqual(item.warnings, [], item.id);
 });

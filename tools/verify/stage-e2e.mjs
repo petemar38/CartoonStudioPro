@@ -6,7 +6,7 @@
 // own /api routes, and nothing logs an error.
 //
 //   cd tools/verify && npm install
-//   node stage-e2e.mjs [--chrome /usr/bin/google-chrome] [--out out/] [--scenes hello,shrug]
+//   node stage-e2e.mjs [--chrome /usr/bin/google-chrome] [--out out/] [--scenes hello,shrug] [--skip-actions]
 //   node stage-e2e.mjs --url http://linuxbox.local:8000/studiov4/
 //
 // With --url it checks a running server instead (the FastAPI app on the box):
@@ -16,7 +16,9 @@
 // Writes screenshots and stage-e2e-report.json to --out; exits non-zero on any failure.
 // Draws with Chrome's software renderer: frame rates here say nothing about a real GPU.
 import path from 'node:path';
-import { mkdir, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import { spawnSync } from 'node:child_process';
+import { mkdir, writeFile, mkdtemp } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { startDevServer } from '../../scripts/dev-server.js';
@@ -25,6 +27,7 @@ import { DEMO_SCENE_IDS } from '../../core/demo-script.js';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
 const option = (name, fallback) => { const index = args.indexOf(`--${name}`); return index >= 0 ? args[index + 1] : fallback; };
+const SKIP_ACTIONS = process.argv.includes('--skip-actions');      // faster iteration: leave out the run-every-action loop
 const OUT = path.resolve(option('out', path.join(HERE, 'out')));
 const CHROME = option('chrome', process.env.CHROME || '/usr/bin/google-chrome');
 const SCENES = (option('scenes', '') || DEMO_SCENE_IDS.join(',')).split(',').filter(Boolean);
@@ -38,7 +41,7 @@ const check = (name, ok, detail = '') => {
 const info = (line) => console.log(`INFO  ${line}`);
 
 await mkdir(OUT, { recursive: true });
-const dev = URL_GIVEN ? { page: URL_GIVEN, close: async () => {} } : await startDevServer({ port: 0, mock: true, log: () => {} });
+const dev = URL_GIVEN ? { page: URL_GIVEN, close: async () => {} } : await startDevServer({ port: 0, mock: true, projectsDir: await mkdtemp(path.join(os.tmpdir(), 'studiov4-e2e-')), log: () => {} });
 const browser = await chromium.launch({
   executablePath: CHROME,
   args: ['--autoplay-policy=no-user-gesture-required', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
@@ -49,6 +52,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 760 } });
   page.on('console', (message) => { if (message.type() === 'error') consoleErrors.push(message.text()); });
   page.on('pageerror', (error) => consoleErrors.push(`pageerror: ${error.message}`));
+  page.on('crash', () => console.log('PAGE CRASHED'));
   page.on('requestfailed', (request) => failedRequests.push(`${request.method()} ${request.url()} ${request.failure()?.errorText}`));
   page.on('response', (response) => { if (response.status() >= 400) failedRequests.push(`${response.status()} ${response.url()}`); });
 
@@ -139,16 +143,125 @@ try {
 
   // ---- the debug actions menu: every action runs and reports ok ----------------------------------
   const actionList = await page.evaluate(() => window.studio.actions.list());
-  const skip = new Set(['character.hoodie-zombie', 'character.office-zombie']);   // 17-18 MB each: minutes in a software renderer
+  const hasFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0;
+  const skip = new Set(['character.hoodie-zombie', 'character.office-zombie', ...(hasFfmpeg ? [] : ['export.mp4'])]);   // 17-18 MB each: minutes in a software renderer
   const failedActions = [];
   for (const action of actionList) {
-    if (skip.has(action.id) || (URL_GIVEN && !action.offline)) continue;
+    if (SKIP_ACTIONS || skip.has(action.id) || (URL_GIVEN && !action.offline)) continue;
     const result = await page.evaluate((id) => window.studio.actions.run(id), action.id);
     if (result.ok === false) failedActions.push(`${action.id}: ${result.error || JSON.stringify(result).slice(0, 120)}`);
     if (['camera.three', 'overlay.capsules'].includes(action.id)) await page.screenshot({ path: path.join(OUT, `30-action-${action.id}.png`) });
   }
   check(`debug actions: all ${actionList.length - skip.size}${URL_GIVEN ? ' offline' : ''} run and report ok`, failedActions.length === 0, failedActions.join(' | ') || `${actionList.length} listed, zombie characters skipped`);
   await page.evaluate(() => { window.studio.actions.run('overlay.capsules'); window.studio.actions.run('overlay.skeleton'); window.studio.actions.run('overlay.hud'); });
+
+  // ---- script, bake and timeline (phase 3) -------------------------------------------------------
+  await page.evaluate(() => { window.studio.actions.run('script.live'); window.studio.actions.run('camera.three'); });
+  await page.evaluate(() => window.studio.actions.run('script.sample'));
+  await page.click('[data-tl="bake"]');
+  await page.waitForFunction(() => window.studio.production.track && window.studio.actor.playback, null, { timeout: 60000 });
+  const baked = await page.evaluate(() => {
+    const { production, actor } = window.studio;
+    return { frames: production.track.frames, beats: production.track.beats.length, speech: production.track.speech.length, blocks: document.querySelectorAll('.tl-block').length, stale: production.stale, showing: Boolean(actor.playback), status: document.querySelector('[data-tl="status"]').textContent };
+  });
+  check('timeline: Bake produces a track and shows it', baked.frames > 100 && baked.showing && !baked.stale, baked.status);
+  check('timeline: one block per beat', baked.blocks === baked.beats && baked.beats === 4, `${baked.blocks} blocks, ${baked.speech} speech clips`);
+  await page.screenshot({ path: path.join(OUT, '40-timeline-baked.png') });
+
+  const probe = () => page.evaluate(() => {
+    const { actor, production } = window.studio;
+    const rig = actor.puppet.rig; const track = production.track; const t = actor.playback.time;
+    const k = Math.round(t * track.fps);
+    let worst = 0;
+    for (let i = 0; i < track.boneCount; i += 1) for (let c = 0; c < 4; c += 1) worst = Math.max(worst, Math.abs(rig.bones[i].quaternion.toArray()[c] - track.bones[(k * track.boneCount + i) * 4 + c]));
+    return { time: t, frame: k, worst, playing: actor.playback.playing, label: document.querySelector('[data-tl="time"]').textContent };
+  });
+  await page.evaluate(() => window.studio.actions.run('script.pause'));
+  const box = await page.locator('.tl-canvas').boundingBox();
+  await page.mouse.click(box.x + 150, box.y + 40);
+  await page.waitForTimeout(150);
+  const clicked = await probe();
+  check('timeline: clicking the lane poses him at that time, exactly as baked', Math.abs(clicked.time - 150 / 90) < 0.05 && clicked.worst < 1e-6, JSON.stringify(clicked));
+  await page.keyboard.press('ArrowRight');
+  await page.waitForTimeout(100);
+  const stepped = await probe();
+  check('timeline: Right arrow steps one frame', Math.abs(stepped.time - clicked.time - 1 / 30) < 1e-6 || stepped.frame === clicked.frame + 1, `${clicked.frame} -> ${stepped.frame}`);
+  await page.keyboard.press('Space');
+  await page.waitForTimeout(700);
+  const playing = await probe();
+  check('timeline: Space plays, and playback advances', playing.playing && playing.time > stepped.time + 0.3, `t=${playing.time.toFixed(2)}`);
+  await page.keyboard.press('Space');
+  const paused = await probe();
+  check('timeline: Space pauses', !paused.playing);
+  await page.keyboard.press('Home');
+  await page.waitForTimeout(100);
+  check('timeline: Home goes to the first frame', (await probe()).frame === 0);
+  await page.fill('#prompt', 'typing here must not move the playhead');
+  await page.focus('#prompt');
+  await page.keyboard.press('Space');
+  await page.waitForTimeout(200);
+  check('timeline: keys typed into a text field are left alone', !(await probe()).playing);
+  await page.evaluate(() => window.studio.actions.run('script.bake'));
+  const again = await page.evaluate(() => ({ track: window.studio.production.track.frames, speech: window.studio.production.speech.size }));
+  const rebake = await page.evaluate(async () => { const a = window.studio.production.track; await window.studio.production.bake(); return a.equals(window.studio.production.track); });
+  check('bake: baking again gives identical frames in the browser, with all speech cached', rebake, `${again.track} frames, ${again.speech} cached clips`);
+  await page.evaluate(() => window.studio.production.script.update('b2', { say: 'Honestly? I really do not know about that.' }));
+  check('timeline: editing the script marks the bake stale', await page.evaluate(() => window.studio.production.stale));
+  await page.evaluate(() => window.studio.actions.run('script.live'));
+  check('timeline: Live hands the body back to the puppet', await page.evaluate(() => !window.studio.actor.playback));
+  await page.fill('#prompt', '');
+
+  // ---- script editor and projects (3.7, 3.8) -------------------------------------------------------
+  await page.evaluate(() => window.studio.actions.run('script.sample'));
+  await page.click('[data-tl="bake"]');
+  await page.waitForFunction(() => window.studio.production.track && !window.studio.production.stale, null, { timeout: 30000 });
+  check('editor: one row per beat', (await page.locator('.se-row').count()) === 4);
+  const endBefore = await page.evaluate(() => window.studio.production.track.beats[0].end);
+  await page.fill('.se-row:nth-child(1) .se-say', 'Hello there! I am Cornelius, and it is really very nice to meet you.');
+  await page.waitForFunction((before) => window.studio.production.track && !window.studio.production.stale && window.studio.production.track.beats[0].end > before + 1, endBefore, { timeout: 30000 });
+  const edited = await page.evaluate(() => ({ text: document.querySelector('.tl-block').textContent, end: window.studio.production.track.beats[0].end }));
+  check('editor: typing a longer line re-bakes on its own and the lane block follows', /really very nice/.test(edited.text) && edited.end > endBefore + 1, `${endBefore.toFixed(2)} s -> ${edited.end.toFixed(2)} s`);
+  const revision = await page.evaluate(() => window.studio.production.script.revision);
+  if (!(await page.locator('.se-row:nth-child(3) details').evaluate((node) => node.open))) await page.locator('.se-row:nth-child(3) details summary').click();
+  await page.fill('.se-row:nth-child(3) .se-motions', '[{"part": ');
+  check('editor: broken motions JSON is reported and does not touch the script', (await page.textContent('.se-row:nth-child(3) .se-error')).length > 3 && (await page.evaluate(() => window.studio.production.script.revision)) === revision);
+  await page.click('.tl-block >> nth=1');
+  check('editor: clicking a lane block selects its row and moves the playhead there', (await page.evaluate(() => document.querySelector('.se-row.selected')?.dataset.beat)) === 'b2' && (await page.evaluate(() => window.studio.actor.playback.time)) > 0.5);
+  await page.fill('#project-name', 'E2E show');
+  await page.click('#project-save');
+  await page.waitForFunction(() => [...document.querySelectorAll('#project-list option')].some((o) => o.value === 'E2E show.studio4.json'), null, { timeout: 10000 });
+  await page.evaluate(() => window.studio.production.script.replaceAll([{ say: 'Something else entirely.' }]));
+  await page.selectOption('#project-list', 'E2E show.studio4.json');
+  await page.click('#project-open');
+  await page.waitForFunction(() => window.studio.production.script.length === 4, null, { timeout: 10000 });
+  check('project: Open brings the saved script back and drops the bake', await page.evaluate(() => !window.studio.production.track && /really very nice/.test(window.studio.production.script.get('b1').say)));
+  await page.click('[data-tl="bake"]');
+  await page.waitForFunction(() => window.studio.production.track, null, { timeout: 30000 });
+  check('project: baking the opened project works with the speech cache from the file', await page.evaluate(() => window.studio.production.track.frames > 100));
+  await page.screenshot({ path: path.join(OUT, '41-editor.png') });
+
+  // ---- audio and export (phase 4) ---------------------------------------------------------------------
+  await page.evaluate(() => { window.studio.actions.run('audio.clear'); window.studio.actions.run('script.sample'); });
+  await page.click('[data-tl="bake"]');
+  await page.waitForFunction(() => window.studio.production.track && !window.studio.production.stale && window.studio.actor.playback, null, { timeout: 30000 });
+  check('audio: the stock sounds are offered', (await page.locator('#stock .stock-item').count()) >= 5);
+  await page.evaluate(() => window.studio.actor.seek(1.0));
+  await page.locator('#stock .stock-item button').first().click();
+  check('audio: a stock sound lands on the lane at the playhead', await page.evaluate(() => window.studio.production.audio.length === 1 && Math.abs(window.studio.production.audio[0].start - 1) < 0.05) && (await page.locator('.tl-audio-block.sfx').count()) === 1);
+  const sfx = await page.locator('.tl-audio-block.sfx').boundingBox();
+  await page.mouse.move(sfx.x + 5, sfx.y + 8); await page.mouse.down(); await page.mouse.move(sfx.x + 95, sfx.y + 8, { steps: 4 }); await page.mouse.up();
+  check('audio: dragging a sound block moves it in time', await page.evaluate(() => window.studio.production.audio[0].start > 1.7));
+  check('audio: a sound on the lane does not make the bake stale', await page.evaluate(() => !window.studio.production.stale));
+  await page.evaluate(() => window.studio.actor.play({ from: 0 }));
+  await page.waitForTimeout(600);
+  const audioState = await page.evaluate(() => { const a = window.studio.audioPlayback; return { context: a.context?.state, position: a.position(), time: window.studio.actor.playback.time }; });
+  check('audio: playing starts the sound context in step with the playhead', audioState.context && audioState.position !== null && Math.abs(audioState.position - audioState.time) < 0.3, JSON.stringify(audioState));
+  await page.evaluate(() => window.studio.actor.pause());
+  check('audio: pausing silences it', await page.evaluate(() => window.studio.audioPlayback.position() === null));
+  const out = await page.evaluate(() => window.studio.actions.run('export.mp4').catch((e) => ({ ok: false, error: e.message })));
+  if (hasFfmpeg) check('export: a tiny MP4 renders and encodes through the export routes', out.ok && out.frames > 100 && out.bytes > 2000, JSON.stringify(out));
+  await page.screenshot({ path: path.join(OUT, '42-audio-export.png') });
+  await page.evaluate(() => window.studio.actions.run('script.live'));
 
   // ?action= runs actions on load, in order
   const second = await browser.newPage({ viewport: { width: 1280, height: 760 } });

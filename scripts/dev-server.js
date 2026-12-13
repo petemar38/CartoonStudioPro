@@ -11,6 +11,9 @@
 //            and selected. The real providers stay listed.
 //   --tts    where /api/tts/generate and the audio files live (default: the box's
 //            port on this machine, 127.0.0.1:8000; ignored with --mock).
+import { handleProjectsRoute } from './lib/projects-route.js';
+import { handleStockAudio } from './lib/stock-audio.js';
+import { createExportRoute } from './lib/export-route.js';
 import http from 'node:http';
 import path from 'node:path';
 import { readFile, stat } from 'node:fs/promises';
@@ -29,7 +32,7 @@ const TYPES = {
 const HIDDEN = /(^|\/)(\.[^/]|server(\/|$)|node_modules(\/|$)|tools\/verify\/out(\/|$))/;
 const SPEECH_ROUTES = /^\/(api\/tts\/generate|api\/audio\/|static\/audio\/|audio\/)/;
 
-export async function startDevServer({ port = 8004, tts = 'http://127.0.0.1:8000', mock = false, log = console.log } = {}) {
+export async function startDevServer({ port = 8004, tts = 'http://127.0.0.1:8000', mock = false, projectsDir = path.join(ROOT, '.projects'), exportsDir = path.join(ROOT, '.exports'), log = console.log } = {}) {
   let mocks = null;
   if (mock) {
     const [llm, speech] = await Promise.all([startMockLlm({ port: 0, tokensPerSecond: 60 }), startMockTts({ port: 0, latencyMs: 120, latencyPerChar: 2 })]);
@@ -46,10 +49,14 @@ export async function startDevServer({ port = 8004, tts = 'http://127.0.0.1:8000
     return { config, env };
   };
 
+  const handleExport = createExportRoute({ videoDir: exportsDir });
   const server = http.createServer(async (request, response) => {
     const url = new URL(request.url, 'http://localhost');
     try {
       if (await handleLlmRoute(request, response, { getConfig })) return;
+      if (await handleProjectsRoute(request, response, { dir: projectsDir })) return;
+      if (handleStockAudio(request, response)) return;
+      if (await handleExport(request, response)) return;
       if (SPEECH_ROUTES.test(url.pathname)) { await passThrough(request, response, new URL(url.pathname + url.search, tts)); return; }
       if (url.pathname === '/' || url.pathname === MOUNT) { response.writeHead(302, { Location: `${MOUNT}/` }); response.end(); return; }
       if (!url.pathname.startsWith(`${MOUNT}/`)) { notFound(response); return; }

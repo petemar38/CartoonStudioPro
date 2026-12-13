@@ -30,53 +30,64 @@ Learned: the Cornelius FBX has no vertex normals (`studio/normals.js` adds
 smooth ones). v3's app ends with a catch-all static mount at `/`, so
 `install_studiov4()` puts its routes in front.
 
-## Phase 3: script, bake, timeline
+## Phase 3: script, bake, timeline (done, 2026-12-13)
 
 The heart of v4. Performances stop being live-only and become something you can scrub and save.
 
-- [ ] **3.1 Seeded idle motion.** `renderer/motion.js` uses `Math.random` for blink timing, sway phase and idle
+- [x] **3.1 Seeded idle motion.** `renderer/motion.js` uses `Math.random` for blink timing, sway phase and idle
   gestures. Give `ProceduralMotion` an injectable random source (default `Math.random`, so the avatar's behaviour
   is unchanged) and a seeded one (e.g. mulberry32) for the bake.
   *Done when* two puppets with the same seed, stepped at the same dt, produce bit-identical bones for 20 s of idle
   (new test), and the existing suites still pass.
-- [ ] **3.2 Virtual clock and instant player.** A `VirtualTransport` for `core/director.js`: a clock you advance by
+  Learned: `seededRandom(seed)` lives in `renderer/motion.js`; pass `{ random }` to `ProceduralMotion`. Order of random draws in the constructor is unchanged, so the avatar behaves as before.
+- [x] **3.2 Virtual clock and instant player.** A `VirtualTransport` for `core/director.js`: a clock you advance by
   hand, a `player` whose `play()` resolves after advancing the clock by the clip's duration, and a `sleep` that
   advances instead of waiting. No changes to the director itself (it already takes these injected).
   *Done when* a test performs the six demo scenes through the real director with the virtual clock in well under
   real time and gets the same beat and word timings as the live path.
-- [ ] **3.3 Speech resolve with cache.** Before a bake, every `say` is synthesised once (Kokoro, or the local
+  Learned: `core/virtual-transport.js` gives the director `clock`, `player`, `sleep`; frames fire from `onFrame(time, dt)`; `onPlay/onPlayEnd` tell a recorder which clip sounds.
+- [x] **3.3 Speech resolve with cache.** Before a bake, every `say` is synthesised once (Kokoro, or the local
   procedural timing offline) and stored with its beat: duration, mouth cues, word timings, audio file. Cache key:
   text + voice + speed. *Done when* re-resolving an unchanged script makes no request (test with the mock TTS),
   and a debug action "Resolve speech" reports cached/new counts.
-- [ ] **3.4 Bake.** `studio/bake.js`: run the offline performer at a fixed internal rate (30 or 60 Hz; the puppet
+  Learned: `studio/script.js` (Script, stable ids, `revision`), `studio/speech-resolver.js` (SpeechCache, `resolveSpeech`). Key is voice + speed + text; offline timing uses voice `offline` so it never shadows Kokoro clips.
+- [x] **3.4 Bake.** `studio/bake.js`: run the offline performer at a fixed internal rate (30 or 60 Hz; the puppet
   smooths with `dt`, so the rate must be fixed) and record per frame: 33 bone quaternions, hips position, viseme,
   expression, blink. Store as `Float32Array`s. The feasibility study's proof of concept measured 0.3 ms/frame and about
   1 MB/min at 30 Hz. *Done when* baking twice gives identical arrays (test), and a debug action "Bake script"
   reports frames, ms and bytes.
-- [ ] **3.5 Pose track playback.** The actor can be driven from a pose track instead of the live puppet: given a
+  Learned: `studio/bake.js` + `studio/pose-track.js`; 33 bones x 4 floats + hips + face per frame, about 1 MB per minute at 30 Hz. Frame k is time k / fps. `BakeBody` (studio/bake-body.js) re-uses one off-screen model for every bake.
+- [x] **3.5 Pose track playback.** The actor can be driven from a pose track instead of the live puppet: given a
   time, write the sampled bones (slerp between frames) and face state. *Done when* the debug action "Play bake"
   shows the same performance as the live run, and a test checks sampled bones against the baked frames.
-- [ ] **3.6 Timeline strip.** Minimal UI under the viewport: a playhead, play/pause, scrub, and one lane showing
+  Learned: `PoseTrack#sample(time, { q, hips })` is slerp/lerp between frames; `Actor#loadTrack/seek/play/pause/clearTrack` drive the body from a track.
+- [x] **3.6 Timeline strip.** Minimal UI under the viewport: a playhead, play/pause, scrub, and one lane showing
   beats as blocks with their `say` text. Port only the drawing ideas from v3 `ui/timeline_lane_renderer.js`,
   `ui/timeline_controls.js`; none of the waypoint or clip code. *Done when* scrubbing poses him exactly
   (lookup, no solver), and keyboard space/left/right work.
-- [ ] **3.7 Script editor.** The beat list as editable rows (say, face, motions JSON) next to the lane; editing one
+  Learned: `studio/timeline.js` (pure helpers + DOM class), keys Space/arrows/Home/End; `Production` (studio/production.js) ties script, speech, bake and actor together.
+- [x] **3.7 Script editor.** The beat list as editable rows (say, face, motions JSON) next to the lane; editing one
   beat re-resolves only its speech and re-bakes. *Done when* editing a word re-times the word-anchored gesture on
   the lane.
-- [ ] **3.8 Project format v4.** `{ version: 4, script: [...beats], speech: {cache refs}, stage: {...} }`, saved
+  Learned: `studio/script-editor.js` rows write through `Script#update`; a re-bake is queued ~450 ms after the last keystroke (`Timeline#bake` coalesces overlapping requests). Word anchors re-time because the bake re-resolves only the changed sentence.
+- [x] **3.8 Project format v4.** `{ version: 4, script: [...beats], speech: {cache refs}, stage: {...} }`, saved
   and loaded through v3's existing `/api/projects` routes (a different file extension or folder so v3 never opens
   it). Bakes are not saved; they are rebuilt on load. *Done when* save, reload, bake gives identical frames.
+  Learned: `studio/project.js`; files are `<name>.studio4.json` in v3's projects folder through `/api/projects` (dev server twin: `scripts/lib/projects-route.js`, folder `.projects/`). The file starts with `format: studiov4_project`, so v3 lists it as not-a-project. The speech cache is saved as clip refs; the track is not.
 
-## Phase 4: audio and export
+## Phase 4: audio and export (done, 2026-12-13)
 
-- [ ] **4.1 Speech lane audio.** During playback the resolved speech clips play in sync with the playhead (seek
+- [x] **4.1 Speech lane audio.** During playback the resolved speech clips play in sync with the playhead (seek
   included). Port the bus idea from v3 `audio/audio_mixer.js` (master, speech, SFX, music), not its UI.
   *Done when* scrubbing to mid-sentence starts the audio at the right offset.
-- [ ] **4.2 Music/SFX lane.** One extra lane for uploaded or stock audio (`/api/audio/*` already exists).
-- [ ] **4.3 MP4 export.** Render frames from the pose track at the project frame rate and send them to v3's
+  Learned: `studio/audio-lane.js` (pure `clipsOf`/`scheduleFrom`, `AudioPlayback` over Web Audio, `AudioSync` follows the actor's playback events: play, seek, pause, tick with drift resync). Decoding uses an OfflineAudioContext so no sound context is created before the first Play.
+- [x] **4.2 Music/SFX lane.** One extra lane for uploaded or stock audio (`/api/audio/*` already exists).
+  Learned: the audio lane is `production.audio` (`addAudio/updateAudio/removeAudio`), saved in the project; the Audio panel (`studio/audio-panel.js`) lists v3's `/api/audio/stock` and drags blocks on the timeline. Audio does not make a bake stale.
+- [x] **4.3 MP4 export.** Render frames from the pose track at the project frame rate and send them to v3's
   `/api/export/mp4/*` session routes (see v3 `export/export_pipelines.js`, `server/export_session.py`), with the
   mixed audio. *Done when* an exported clip matches the viewport frame for frame and lip-sync is within one
   frame.
+  Learned: `studio/exporter.js` (frames by seek + `StageView#captureFrame`, v3's session/frame/finalize routes), `studio/mixdown.js` + `studio/wav.js` (pure PCM mix, same bus gains as playback). `scripts/lib/export-route.js` is the dev server's twin with the FFmpeg on your PATH; tests run it against real FFmpeg.
 
 ## Phase 5: stage and props
 

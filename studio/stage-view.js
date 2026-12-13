@@ -170,6 +170,33 @@ export class StageView {
     this.camera.updateProjectionMatrix();
   }
 
+  /**
+   * Switches the drawing buffer to an export size (pixel ratio 1, debug overlays hidden) and renders one frame.
+   * Returns the canvas and a function that puts the viewport back. The encoding is in `capture.js`.
+   */
+  beginCapture({ width, height }) {
+    const { renderer, camera } = this;
+    const ratio = renderer.getPixelRatio();
+    const aspect = camera.aspect;
+    renderer.setPixelRatio(1);
+    renderer.setSize(width, height, false);
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
+    // Debug overlays belong to the viewport, not to the picture: leave them out of the frame.
+    const hidden = [this.skeleton, this.capsules?.group, this.grid].filter((node) => node?.visible);
+    for (const node of hidden) node.visible = false;
+    renderer.render(this.scene, camera);
+    return {
+      canvas: renderer.domElement,
+      end: () => {
+        for (const node of hidden) node.visible = true;
+        renderer.setPixelRatio(ratio);
+        camera.aspect = aspect;
+        this.resize();
+      },
+    };
+  }
+
   render() {
     this.controls.update();
     this.updateOverlays();

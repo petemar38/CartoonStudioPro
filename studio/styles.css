@@ -131,3 +131,61 @@ body.switching #viewport canvas { opacity: 0.55; }
   font: 11px/1.45 ui-monospace, "Cascadia Code", Menlo, Consolas, monospace; pointer-events: none; white-space: pre;
 }
 #hud[hidden] { display: none; }
+
+/* ---- timeline strip (3.6) ---- */
+#stage-column { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+#stage-column #viewport { flex: 1; min-height: 0; }
+#timeline { flex: none; border-top: 1px solid #1e2a44; background: #0c1220; padding: 6px 10px 8px; font-size: 12px; user-select: none; }
+#timeline[hidden] { display: none; }
+.tl-controls { display: flex; align-items: center; gap: 8px; }
+.tl-controls button { padding: 3px 10px; }
+.tl-controls [data-tl="scrub"] { flex: 1; min-width: 80px; }
+.tl-time { font-variant-numeric: tabular-nums; color: #cfe0ff; }
+.tl-time.dim { color: #6b7aa0; }
+.tl-zoom { display: flex; align-items: center; gap: 4px; color: #6b7aa0; }
+.tl-zoom input { width: 70px; }
+.tl-status { margin: 4px 0; color: #7f8db3; min-height: 1.3em; }
+#timeline.stale .tl-status { color: #e0b24a; }
+.tl-scroll { overflow-x: auto; overflow-y: hidden; border: 1px solid #1e2a44; border-radius: 4px; background: #0a0f1b; }
+.tl-canvas { position: relative; height: 62px; min-width: 100%; cursor: ew-resize; }
+.tl-ruler { position: relative; height: 18px; border-bottom: 1px solid #1e2a44; }
+.tl-tick { position: absolute; top: 2px; padding-left: 3px; border-left: 1px solid #2b3858; font-size: 10px; color: #6b7aa0; height: 14px; }
+.tl-lane { position: absolute; top: 24px; left: 0; right: 0; height: 30px; }
+.tl-block { position: absolute; top: 0; height: 30px; box-sizing: border-box; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 6px 6px; border-radius: 4px; background: #27406e; border: 1px solid #3c5f9e; color: #dce8ff; }
+.tl-block.merged { background: #6a5a2a; border-color: #a08a3c; padding: 0; }
+.tl-block.selected { outline: 2px solid #7fb2ff; }
+.tl-playhead { position: absolute; top: 0; bottom: 0; width: 0; border-left: 2px solid #ff6b6b; pointer-events: none; }
+
+/* ---- script editor (3.7) ---- */
+.se-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; }
+.se-list { display: flex; flex-direction: column; gap: 8px; max-height: 340px; overflow-y: auto; }
+.se-row { border: 1px solid #1e2a44; border-radius: 6px; padding: 6px; background: #0c1220; }
+.se-row.selected { border-color: #7fb2ff; }
+.se-head { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+.se-id { color: #6b7aa0; min-width: 1.2em; }
+.se-head select { flex: 1; min-width: 0; }
+.se-head input[type="number"] { width: 64px; }
+.se-buttons { margin-left: auto; display: flex; gap: 2px; }
+.se-buttons button { padding: 1px 6px; }
+.se-say, .se-motions { width: 100%; box-sizing: border-box; }
+.se-motions { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; }
+.se-motions.invalid { border-color: #c0504d; }
+.se-error { display: block; color: #e08080; min-height: 1em; }
+
+.project-row { margin-bottom: 6px; }
+.project-row input[type="text"], .project-row select { flex: 1; min-width: 0; }
+
+/* ---- audio lane (4.1, 4.2) ---- */
+.tl-canvas { height: 92px; }
+.tl-audio { top: 58px; height: 26px; }
+.tl-audio-block { position: absolute; top: 0; height: 26px; box-sizing: border-box; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 4px 5px; border-radius: 4px; font-size: 11px; border: 1px solid; }
+.tl-audio-block.speech { background: #1d4a43; border-color: #2f7a6c; color: #cdeee7; }
+.tl-audio-block.sfx { background: #5a3b1d; border-color: #94642f; color: #f3dcc0; cursor: grab; }
+.tl-audio-block.music { background: #4a2a5a; border-color: #7a4a94; color: #ead6f5; cursor: grab; }
+#audio-block .mix { display: grid; grid-template-columns: 4.5em 1fr; gap: 4px 8px; align-items: center; margin: 6px 0; }
+#audio-block .stock { display: flex; flex-direction: column; gap: 4px; max-height: 190px; overflow-y: auto; margin-bottom: 6px; }
+#audio-block .stock-item { display: flex; align-items: center; gap: 6px; }
+#audio-block .stock-item span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#audio-block .clips { display: flex; flex-direction: column; gap: 3px; }
+#audio-block .clip { display: flex; align-items: center; gap: 6px; }
+#audio-block .clip span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

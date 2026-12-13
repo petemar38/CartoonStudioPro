@@ -15,6 +15,9 @@ import { characterById, resolveCharacter, bodyOptions } from '../core/characters
 import { ensureSmoothNormals } from './normals.js';
 
 /** The app's root folder: what the files named in core/characters.js are relative to. */
+/** A jump in time shows the settled face: long enough for the mouth cross-fade to finish. */
+const SETTLE = 0.06;
+
 const APP_ROOT = new URL('../', import.meta.url).href;
 
 export class Actor {
@@ -41,6 +44,8 @@ export class Actor {
     this.characterRequest = 0;
     this.characterListeners = new Set();
     this.glasses = false;
+    this.playback = null;     // { track, time, playing, rate } while a baked pose track drives the body
+    this.playbackListeners = new Set();
   }
 
   async init() {
@@ -111,12 +116,91 @@ export class Actor {
    */
   update(dt, clock) {
     if (!this.motion) return;
+    if (this.playback) { this.#playbackFrame(dt); return; }
     this.time += dt;
     this.state.clock = clock;
     const faceMotion = this.motion.update(dt, this.time, this.state, null);
     this.face.setExpression(this.state.expression);
     this.face.setViseme(this.state.speaking ? this.state.viseme : 'X');
     this.face.update(dt, faceMotion);
+  }
+
+  // ---- pose track playback (3.5) ----------------------------------------------------------------
+
+  /**
+   * Drive the body and face from a baked PoseTrack instead of the live puppet.
+   * The track must have been baked on the same rig (same bone keys).
+   */
+  loadTrack(track, { time = 0 } = {}) {
+    const keys = this.puppet?.rig.keys;
+    if (!keys || keys.length !== track.boneKeys.length || keys.some((key, i) => key !== track.boneKeys[i])) throw new Error('This pose track was baked on a different rig.');
+    this.playback = { track, time: Math.min(Math.max(0, time), track.duration), playing: false, rate: 1 };
+    this.#pose(SETTLE);
+    this.#notify('load');
+  }
+
+  /** Back to the live puppet. */
+  clearTrack() {
+    if (!this.playback) return;
+    this.playback = null;
+    this.#notify('clear');
+  }
+
+  seek(time) {
+    if (!this.playback) return;
+    this.playback.time = Math.min(Math.max(0, time), this.playback.track.duration);
+    this.#pose(SETTLE);
+    this.#notify('seek');
+  }
+
+  play({ from = null } = {}) {
+    const state = this.playback;
+    if (!state) return false;
+    if (from !== null) state.time = from;
+    else if (state.time >= state.track.duration) state.time = 0;
+    state.playing = true;
+    this.#notify('play');
+    return true;
+  }
+
+  pause() {
+    if (this.playback?.playing) { this.playback.playing = false; this.#notify('pause'); }
+  }
+
+  onPlayback(listener) {
+    this.playbackListeners.add(listener);
+    return () => this.playbackListeners.delete(listener);
+  }
+
+  /** reason: 'load' | 'clear' | 'seek' | 'play' | 'pause' | 'tick' | 'end' */
+  #notify(reason = 'tick') {
+    const state = this.playback;
+    for (const listener of this.playbackListeners) listener(state ? { time: state.time, duration: state.track.duration, playing: state.playing, track: state.track, reason } : { reason }, reason);
+  }
+
+  #playbackFrame(dt) {
+    const state = this.playback;
+    if (state.playing) {
+      state.time += dt * state.rate;
+      const ended = state.time >= state.track.duration;
+      if (ended) { state.time = state.track.duration; state.playing = false; }
+      this.#notify(ended ? 'end' : 'tick');
+    }
+    this.#pose(dt);
+  }
+
+  #pose(dt = 0) {
+    const { track, time } = this.playback;
+    const rig = this.puppet.rig;
+    const face = track.sample(time, { q: rig.q, hips: rig.hipsPos });
+    rig.updateWorld();
+    rig.apply();
+    this.state.expression = face.expression;
+    this.state.speaking = face.speaking;
+    this.state.viseme = face.viseme;
+    this.face.setExpression(face.expression);
+    this.face.setViseme(face.speaking ? face.viseme : 'X');
+    this.face.update(dt, face);
   }
 
   setViseme(viseme) { this.state.viseme = viseme; }

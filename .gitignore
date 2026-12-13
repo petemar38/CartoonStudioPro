@@ -8,3 +8,6 @@ tools/verify/out/
 # not published: see assets/README.md
 assets/characters/
 assets/mocap/
+# dev server project folder
+.projects/
+.exports/

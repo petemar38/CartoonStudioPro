@@ -6,12 +6,12 @@ driven by 51 anatomical joint channels, hand and foot IK and self-collision
 (`core/`). No mocap clips are played, blended, trimmed or seam-matched; the
 clips only supplied his rest pose, pace and gait (`renderer/puppet/mocap-profile.js`).
 
-This is **phase 2** of the plan: the skeleton. What comes next, step by step,
-is in [docs/ROADMAP.md](docs/ROADMAP.md); how to work on it is in
-[CONTRIBUTING.md](CONTRIBUTING.md). One character on a stage, the live
-pipeline (model → beats → speech → puppet) in the browser, and the server
-routes it needs. The timeline, the offline bake, audio lanes, export, props
-and walking come in phases 3–7.
+Phases 2 and 3 are done: a character on a stage, the live pipeline
+(model → beats → speech → puppet) in the browser, and now the **script**: edit
+the beats, bake them offline into a pose track, scrub and play them on a
+timeline, save them as a project. What comes next (audio lanes, export, props,
+walking) is in [docs/ROADMAP.md](docs/ROADMAP.md); how to work on it is in
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ```
 studio page (/studiov4/)
@@ -23,6 +23,10 @@ studio page (/studiov4/)
                                                      ▼
                                            core/performer ──► renderer/puppet ──► bones
   Test bench: beats JSON or a demo scene ──► the same director, performer and puppet
+
+script (editable beats) ──► speech resolve (cached) ──► bake on a virtual clock, fixed rate ──► pose track
+   ▲ edit, save/open (.studio4.json)                                                              │
+   └──────────────────────────────  timeline: play, scrub, keys  ◄───────────────────────────────┘
 ```
 
 ## Run it
@@ -102,9 +106,11 @@ nothing about a real GPU.
 ```
 index.html, config.json     the page (CSP allows only its import map: `npm run csp` after editing it) and its settings
 studio/                     v4's own code: app.js (wiring), stage-view.js (renderer, lights, floor, cameras, overlays),
-                            actor.js (character + puppet + face per frame), debug-actions.js + debug-menu.js,
-                            normals.js, styles.css
-core/                       from the avatar, unchanged: protocol, stream parsing, director, performer, conversation,
+                            actor.js (character + puppet + face per frame, or a baked track), debug-actions.js + debug-menu.js,
+                            script.js, speech-resolver.js, bake.js, bake-body.js, pose-track.js, production.js,
+                            timeline.js, script-editor.js, project.js, audio-lane.js, audio-panel.js, mixdown.js,
+                            wav.js, exporter.js, normals.js, styles.css
+core/                       from the avatar (plus virtual-transport.js, v4's offline clock): protocol, stream parsing, director, performer, conversation,
                             characters; desktop-spec/-protocol/-gait/-geometry stay as the basis for stage acts (phase 6)
 renderer/                   from the avatar, unchanged: puppet/, characters/, face, visemes, speech player, idle motion
 assets/                     cornelius.fbx (byte-identical to v3's cornelius_final_rigged.fbx); the zombies and 3 mocap
@@ -126,13 +132,12 @@ docs/                       ROADMAP.md (next steps), PUPPET_PROTOCOL.md (what a 
   studio's own server (same origin), not through a main process.
 * Desktop mode, telemetry and the mood network stay in the avatar.
 
-## Known limits (phase 2)
+## Known limits
 
-* Live only: performances run on the wall clock and are not yet recorded,
-  scrubbed or exported. That is phase 3 (offline director, fixed-rate bake, pose track).
+* MP4 export needs FFmpeg behind the export routes: v3's server has its own; the dev server uses the one on your PATH.
+* The live test bench and the director panel still run on the wall clock; only the bake is offline and scrubbable.
 * `act` (walk, sit, push...) is still the desktop protocol and is ignored on
   the stage, with a warning. Stage acts come with locomotion (phase 6).
-* The idle motion uses `Math.random` for blinks and sway phase; the bake in
-  phase 3 needs a seeded source.
+* The live puppet's idle motion still uses `Math.random`; the bake uses a seeded source (`seededRandom`), so bakes repeat.
 * The zombies load and perform but block the page for a few seconds while
   their 17–18 MB files are parsed, as in the avatar.
