@@ -311,8 +311,15 @@ function pushFace(expression, raw, label, warnings, out) {
   out.push({ kind: 'face', expression: mapped, at: timing.at, hold: timing.hold ?? DEFAULT_HOLD.face });
 }
 
+let defaultActNormalizer = normalizeActs;
+/**
+ * Which normaliser reads the "act" key of a beat from now on (the avatar's desktop acts by default). The studio
+ * installs core/stage-protocol.js's, so a beat from the model, the editor or a test all read acts the same way.
+ */
+export function useActNormalizer(fn = normalizeActs) { defaultActNormalizer = typeof fn === 'function' ? fn : normalizeActs; }
+
 /** Normalise one beat. Returns { say, face, wait, reset, motions, acts, warnings }. */
-export function normalizeBeat(raw) {
+export function normalizeBeat(raw, { acts: actNormalizer = defaultActNormalizer } = {}) {
   const warnings = [];
   if (typeof raw === 'string') raw = { say: raw };
   if (!isObject(raw)) return { say: '', face: null, wait: 0, reset: false, motions: [], acts: [], warnings: ['beat is not an object; ignored.'] };
@@ -343,7 +350,7 @@ export function normalizeBeat(raw) {
   } else if (motions !== undefined) warnings.push('"motions" must be an array; ignored.');
   if (beat.motions.length > LIMITS.motionsPerBeat * 2) beat.motions.length = LIMITS.motionsPerBeat * 2;
   // What he does on the desktop while (and after) he says it.
-  beat.acts = normalizeActs(pick(raw, BEAT_KEYS.act), warnings);
+  beat.acts = actNormalizer(pick(raw, BEAT_KEYS.act), warnings);
   return beat;
 }
 
@@ -352,7 +359,7 @@ export function normalizeBeat(raw) {
  * a beat, { beats: [...] }, an array of beats, a tool-call wrapper
  * ({ name, arguments }), or a bare string.
  */
-export function normalizePerformance(raw) {
+export function normalizePerformance(raw, options = {}) {
   let value = raw;
   for (let depth = 0; depth < 3 && isObject(value); depth += 1) {
     const inner = pick(value, ['arguments', 'parameters', 'args', 'input']);
@@ -367,7 +374,7 @@ export function normalizePerformance(raw) {
   const list = Array.isArray(value) ? value : [value];
   const beats = [];
   for (const item of list.slice(0, LIMITS.beats)) {
-    const beat = normalizeBeat(item);
+    const beat = normalizeBeat(item, options);
     if (beat.say || beat.motions.length || beat.acts.length || beat.face || beat.reset || beat.wait > 0) beats.push(beat);
     else if (beat.warnings.length) beats.push(beat);
   }
@@ -391,3 +398,18 @@ export const ALIASES = Object.freeze({
   dofs: Object.freeze(Object.fromEntries(Object.entries(DOF_ALIASES).map(([part, table]) => [part, Object.freeze({ ...table })]))),
   reach: Object.freeze({ ...REACH_ALIASES }),
 });
+
+/**
+ * A normalised beat back into the authoring form a script keeps: { say, face?, wait?, reset?, motions?, act? }.
+ * Normalising the result again gives the same beat (tests/protocol.test.js). `authorAct` turns each normalised act back
+ * into what a person would write (core/stage-protocol.js).
+ */
+export function beatToAuthoring(beat, authorAct = (act) => act) {
+  const out = { say: beat.say || '' };
+  if (beat.face) out.face = beat.face;
+  if (beat.wait > 0) out.wait = beat.wait;
+  if (beat.reset) out.reset = true;
+  if (beat.motions?.length) out.motions = structuredClone(beat.motions);
+  if (beat.acts?.length) out.act = beat.acts.map((act) => authorAct(act));
+  return out;
+}

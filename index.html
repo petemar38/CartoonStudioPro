@@ -48,7 +48,9 @@
           <textarea id="prompt" rows="3" placeholder="Tell Cornelius what to do or say. Ctrl+Enter asks the model."></textarea>
         </label>
         <div class="row">
-          <button id="ask" class="primary" title="Ask the language model (Ctrl+Enter)">Ask</button>
+          <button id="ask" class="primary" title="Ask the language model and perform the answer now (Ctrl+Enter)">Ask</button>
+          <button id="write" title="Ask the language model to write the next beats into the script, after the selected beat (Ctrl+Shift+Enter)">Write into script</button>
+          <button id="sft-export" title="Download the takes the model wrote, with your edits, as fine-tuning examples (.jsonl)">Training data</button>
           <button id="speak" title="Speak the text as it is, without the language model">Say it</button>
           <button id="stop" title="Stop everything (Esc)" disabled>Stop</button>
         </div>
@@ -82,6 +84,42 @@
           <button id="project-open" title="Open the selected project (then Bake)">Open</button>
         </div>
         <div id="script-editor"></div>
+      </section>
+
+      <section class="block" id="set-block">
+        <h2>Set</h2>
+        <h3>Lights</h3>
+        <div id="set-lights" aria-label="Lights"></div>
+        <h3>Cameras</h3>
+        <div id="set-cameras" aria-label="Cameras"></div>
+        <label class="check"><input type="checkbox" id="set-follow" checked> Follow the cuts while playing</label>
+        <div class="set-actions">
+          <button type="button" id="set-add-camera" title="Save the viewport's view as a new camera">Camera from view</button>
+          <button type="button" id="set-reset-lights" title="Back to the studio lighting">Reset lights</button>
+        </div>
+        <h3>Backdrop</h3>
+        <div class="set-actions">
+          <input type="text" id="backdrop-url" placeholder="/assets/scenes/lab.jpg" aria-label="Backdrop picture URL" size="26">
+          <button type="button" id="backdrop-set">Set</button>
+          <button type="button" id="backdrop-clear">None</button>
+        </div>
+        <label class="field">Import the set from a v3 project
+          <input type="file" id="v3-file" accept=".json,.cornproject,application/json">
+        </label>
+        <p class="note" id="set-note"></p>
+      </section>
+
+      <section class="block" id="props-block">
+        <h2>Props</h2>
+        <div class="set-actions">
+          <select id="prop-type" aria-label="Prop type"></select>
+          <button type="button" id="prop-add">Add prop</button>
+          <button type="button" id="mark-add" title="A named spot on the floor">Add mark</button>
+          <button type="button" id="path-add" title="A line on the floor to walk along">Add path</button>
+          <label class="check"><input type="checkbox" id="prop-sockets"> Sockets</label>
+        </div>
+        <div id="prop-list" aria-label="Props and marks"></div>
+        <p class="note" id="prop-note">Drag a prop on the floor to move it.</p>
       </section>
 
       <section class="block" id="audio-block">

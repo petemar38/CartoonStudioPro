@@ -173,7 +173,7 @@ export function demoScene(id) {
 /** The scene whose prompt best matches the user's text (mock server convenience). */
 export function matchDemoScene(text, counter = 0) {
   // (The context lines the app adds - "[desktop] ...", "[stage] ..." - are not what the user said.)
-  const value = String(text || '').split('\n').filter((line) => !/^\[(desktop|stage)\]/.test(line)).join('\n').toLowerCase();
+  const value = String(text || '').split('\n').filter((line) => !/^\[(desktop|stage|set|script|mood)\]/.test(line)).join('\n').toLowerCase();
   const tagged = value.match(/scene[:=]\s*([a-z_-]+)/);
   if (tagged && demoScene(tagged[1])) return demoScene(tagged[1]);
   const keywords = {
@@ -182,4 +182,46 @@ export function matchDemoScene(text, counter = 0) {
   };
   for (const [id, pattern] of Object.entries(keywords)) if (pattern.test(value)) return demoScene(id);
   return DEMO_SCENES[counter % DEMO_SCENES.length];
+}
+
+/**
+ * A scene answering a question about the studio's set, from its "[set] ..." line (studio/set-context.js): the mock model
+ * reads it as a real one would. `text` is the user's message including the context lines. Returns null when the line is
+ * missing or the user names nothing on it.
+ */
+export function setScene(text) {
+  const lines = String(text || '').split('\n');
+  const line = lines.find((item) => item.startsWith('[set]'));
+  if (!line) return null;
+  const said = lines.filter((item) => !/^\[(desktop|stage|set|script|mood)\]/.test(item)).join(' ').toLowerCase();
+  const you = line.match(/you: x=(-?[\d.]+) z=(-?[\d.]+)/);
+  const me = you ? [Number(you[1]), Number(you[2])] : [0, 0];
+  const items = [...line.matchAll(/(?:^|; )(\w+?\d+) (\w+) at (-?[\d.]+),(-?[\d.]+)/g)].map((m) => ({ id: m[1], type: m[2], x: Number(m[3]), z: Number(m[4]) }));
+  const marks = [...line.matchAll(/(mark\d+) "([^"]+)" at (-?[\d.]+),(-?[\d.]+)/g)].map((m) => ({ id: m[1], type: m[2].toLowerCase(), x: Number(m[3]), z: Number(m[4]) }));
+  const found = [...items, ...marks].find((item) => said.includes(item.id) || said.includes(item.type));
+  if (!found) return null;
+  // A direction with a verb in it is carried out (walk, sit, pick up, put down, look); anything else is a question about where it is.
+  const verbs = [[/\b(sit|seat)\b/, 'sit', `Right, I will sit on the ${found.type}.`], [/\b(pick|grab|take|fetch)\b/, 'grab', `The ${found.type}. I will take that.`],
+    [/\b(put|place|set down|drop)\b/, 'release', `Down it goes, on the ${found.type}.`], [/\b(look|watch|stare|glance)\b/, 'look', `Let me have a look at the ${found.type}.`],
+    [/\b(walk|go|head|approach|come|over to)\b/, 'walk', `I will go over to the ${found.type}.`]];
+  const verb = verbs.find(([pattern]) => pattern.test(said));
+  if (verb) {
+    return {
+      id: 'set-act', title: `${verb[1]} ${found.id} (reads the [set] line)`, prompt: `${verb[1]} the ${found.type}`,
+      reply: { reasoning: `The direction says to ${verb[1]} ${found.id}.`, reasoningStyle: 'field', beatStyle: 'tool_beats', beats: [{ say: verb[2], face: 'happy', act: { do: verb[1], to: found.id } }] },
+    };
+  }
+  const dx = found.x - me[0]; const dz = found.z - me[1];
+  const metres = Math.hypot(dx, dz);
+  const side = Math.abs(dx) < 0.25 ? '' : dx > 0 ? 'to my right' : 'to my left';
+  const depth = Math.abs(dz) < 0.25 ? '' : dz > 0 ? 'toward you' : 'back';
+  const where = [side, depth].filter(Boolean).join(' and ') || 'right next to me';
+  const name = `The ${found.type}`;
+  return {
+    id: 'set-ask', title: 'Where is it? (reads the [set] line)', prompt: 'Where is the chair?',
+    reply: {
+      reasoning: `The [set] line lists ${found.id} at ${found.x},${found.z}.`, reasoningStyle: 'field', beatStyle: 'tool_beats',
+      beats: [{ say: `${name} is ${where}, about ${metres < 1.5 ? 'a metre' : `${Math.round(metres)} metres`} off.`, face: 'neutral', motions: [{ part: 'head', turn: dx > 0.25 ? 25 : dx < -0.25 ? -25 : 0, on: 'the', hold: 'beat' }] }],
+    },
+  };
 }

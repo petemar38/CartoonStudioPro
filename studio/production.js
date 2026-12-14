@@ -8,6 +8,11 @@ import { Script } from './script.js';
 import { SpeechCache, resolveSpeech } from './speech-resolver.js';
 import { bakeScript, DEFAULT_BAKE } from './bake.js';
 import { BakeBody } from './bake-body.js';
+import * as SetOps from './set.js';
+import { normalizeStageActs } from '../core/stage-protocol.js';
+import { StageBody } from './stage-body.js';
+import { importV3Set } from './v3-import.js';
+import * as PropOps from './props.js';
 import { serializeProject, parseProject, projectFilename } from './project.js';
 
 /** Sample script for the debug menu: a greeting, a shrug on a word, and a thought. */
@@ -45,12 +50,16 @@ export class Production {
     this.name = 'Untitled';
     this.audio = [];                  // music / sound-effect clips: { id, lane: 'sfx' | 'music', url, start, duration, gain, name }
     this.audioCounter = 0;
+    this.set = SetOps.defaultSet();      // lights, cameras and cuts (studio/set.js)
     this.track = null;
     this.trackRevision = -1;
     this.settings = { fps: DEFAULT_BAKE.fps, seed: DEFAULT_BAKE.seed };
     this.body = null;
     this.bodyId = null;
     this.listeners = new Set();
+    this.script.actNormalizer = (raw, warnings) => normalizeStageActs(raw, warnings, (id) => Boolean(PropOps.findTarget(this.set, id)));
+    this.layoutRevision = 0;          // props, marks and paths: what acts walk to
+    this.trackLayout = -1;
     this.script.onChange(() => this.#notify('script'));
   }
 
@@ -58,7 +67,49 @@ export class Production {
 
   #notify(what) { for (const listener of this.listeners) listener(what, this); }
 
-  get stale() { return Boolean(this.track) && this.trackRevision !== this.script.revision; }
+  get stale() {
+    if (!this.track) return false;
+    if (this.trackRevision !== this.script.revision) return true;
+    // Moving a prop only matters to a script that walks somewhere.
+    return this.trackLayout !== this.layoutRevision && this.script.normalized().some((item) => item.beat.acts.length);
+  }
+
+  /** Where a prop, socket, mark or path is, for acts: (id) -> { position, yaw } | { path } | null. */
+  findTarget(id) { return PropOps.findTarget(this.set, id); }
+
+  // ---- the set: lights, cameras, cuts (5.1) -----------------------------------------------------
+
+  setLight(id, patch) { const light = SetOps.setLight(this.set, id, patch); this.#notify('set'); return light; }
+  addCamera(spec) { const camera = SetOps.addCamera(this.set, spec); this.#notify('set'); return camera; }
+  updateCamera(id, patch) { const camera = SetOps.updateCamera(this.set, id, patch); this.#notify('set'); return camera; }
+  removeCamera(id) { const done = SetOps.removeCamera(this.set, id); if (done) this.#notify('set'); return done; }
+  addCut(time, camera) { const cut = SetOps.addCut(this.set, time, camera); this.#notify('set'); return cut; }
+  removeCut(time) { const done = SetOps.removeCut(this.set, time); if (done) this.#notify('set'); return done; }
+  addProp(type, options) { const prop = PropOps.addProp(this.set, type, options); this.layoutRevision += 1; this.#notify('set'); return prop; }
+  updateProp(id, patch) { const prop = PropOps.updateProp(this.set, id, patch); this.layoutRevision += 1; this.#notify('set'); return prop; }
+  removeProp(id) { const done = PropOps.removeProp(this.set, id); if (done) { this.layoutRevision += 1; this.#notify('set'); } return done; }
+  addMark(options) { const mark = PropOps.addMark(this.set, options); this.layoutRevision += 1; this.#notify('set'); return mark; }
+  updateMark(id, patch) { const mark = PropOps.updateMark(this.set, id, patch); this.layoutRevision += 1; this.#notify('set'); return mark; }
+  removeMark(id) { const done = PropOps.removeMark(this.set, id); if (done) { this.layoutRevision += 1; this.#notify('set'); } return done; }
+  /** Everything an act can aim at: socket and mark ids with world positions (studio/props.js). */
+  targets() { return PropOps.listTargets(this.set); }
+  setBackdrop(backdrop) { SetOps.setBackdrop(this.set, backdrop); this.#notify('set'); return this.set.backdrop; }
+  /** Replace the set with the one in a v3 project file. @returns the report { imported, skipped }, or throws with the reason. */
+  importV3(json) {
+    const result = importV3Set(json);
+    if (!result.ok) throw new Error(result.error);
+    this.set = result.set;
+    this.layoutRevision += 1;
+    this.#notify('set');
+    return result.report;
+  }
+  addPath(options) { const path = PropOps.addPath(this.set, options); this.layoutRevision += 1; this.#notify('set'); return path; }
+  updatePath(id, patch) { const path = PropOps.updatePath(this.set, id, patch); this.layoutRevision += 1; this.#notify('set'); return path; }
+  removePath(id) { const done = PropOps.removePath(this.set, id); if (done) { this.layoutRevision += 1; this.#notify('set'); } return done; }
+  clearProps() { if (this.set.props.length || this.set.marks.length || this.set.paths.length) { this.set.props = []; this.set.marks = []; this.set.paths = []; this.layoutRevision += 1; this.#notify('set'); } }
+  clearCuts() { if (this.set.cuts.length) { this.set.cuts = []; this.#notify('set'); } }
+  /** The camera the cuts put on screen at `time`, or null. */
+  cameraAt(time) { return SetOps.cameraAt(this.set, time); }
 
   // ---- the audio lane (4.2) -----------------------------------------------------------------------
 
@@ -118,12 +169,15 @@ export class Production {
     const body = await this.#ensureBody();
     const options = this.speechOptions();
     const revision = this.script.revision;
+    const layout = this.layoutRevision;
     const result = await bakeScript({
       items: this.script.normalized(), speech: this.speech, ...options, fps, seed,
       motionAmount: this.actor.state.motionAmount, chunking: this.chunking, fallback: this.fallback, makeMotion: body.makeMotion(),
+      stage: ({ puppet, sleep }) => { const walker = new StageBody(puppet, { findTarget: (id) => this.findTarget(id), sleep }); walker.place(0, 0, 0); return walker; },
     });
     this.track = result.track;
     this.trackRevision = revision;
+    this.trackLayout = layout;
     this.#notify('bake');
     return { ...result, speech: report };
   }
@@ -144,7 +198,7 @@ export class Production {
 
   /** The project as a plain object. Bakes are not part of it. */
   exportProject(name = this.name) {
-    return serializeProject({ name, script: this.script, speech: this.speech, audio: this.audio, stage: { ...this.stageState(), fps: this.settings.fps, seed: this.settings.seed } });
+    return serializeProject({ name, script: this.script, speech: this.speech, audio: this.audio, set: this.set, stage: { ...this.stageState(), fps: this.settings.fps, seed: this.settings.seed } });
   }
 
   /** Replace the script, speech cache, settings and stage with a project's. The track is dropped: bake again. */
@@ -159,6 +213,8 @@ export class Production {
     this.speech.entries = project.speech.entries;
     this.audio = project.audio.map((clip) => ({ ...clip }));
     this.audioCounter = this.audio.length;
+    this.set = project.set;
+    this.layoutRevision += 1;
     if (Number(project.stage.fps) > 0) this.settings.fps = Number(project.stage.fps);
     if (Number.isFinite(Number(project.stage.seed))) this.settings.seed = Number(project.stage.seed);
     await this.applyStage(project.stage);

@@ -80,3 +80,15 @@ test('save, reload, bake gives identical frames', async () => {
   assert.deepEqual(first.beats, second.beats);
   assert.deepEqual(first.speech, second.speech);
 });
+
+test('the set (lights, cameras, cuts) is saved and read back; an older file without one gets the defaults', async () => {
+  const { defaultSet, addCut, setLight } = await import('../studio/set.js');
+  const { Script } = await import('../studio/script.js');
+  const { SpeechCache } = await import('../studio/speech-resolver.js');
+  const { serializeProject, parseProject } = await import('../studio/project.js');
+  const set = defaultSet(); setLight(set, 'key', { intensity: 3.5 }); addCut(set, 2, 'face');
+  const file = JSON.parse(JSON.stringify(serializeProject({ name: 'x', script: new Script(), speech: new SpeechCache(), stage: {}, set })));
+  assert.deepEqual(parseProject(file).project.set, set);
+  delete file.set;
+  assert.deepEqual(parseProject(file).project.set, defaultSet());
+});

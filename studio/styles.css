@@ -176,8 +176,9 @@ body.switching #viewport canvas { opacity: 0.55; }
 .project-row input[type="text"], .project-row select { flex: 1; min-width: 0; }
 
 /* ---- audio lane (4.1, 4.2) ---- */
-.tl-canvas { height: 92px; }
-.tl-audio { top: 58px; height: 26px; }
+.tl-canvas { height: 116px; }
+.tl-cuts { top: 58px; }
+.tl-audio { top: 84px; height: 26px; }
 .tl-audio-block { position: absolute; top: 0; height: 26px; box-sizing: border-box; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 4px 5px; border-radius: 4px; font-size: 11px; border: 1px solid; }
 .tl-audio-block.speech { background: #1d4a43; border-color: #2f7a6c; color: #cdeee7; }
 .tl-audio-block.sfx { background: #5a3b1d; border-color: #94642f; color: #f3dcc0; cursor: grab; }
@@ -189,3 +190,20 @@ body.switching #viewport canvas { opacity: 0.55; }
 #audio-block .clips { display: flex; flex-direction: column; gap: 3px; }
 #audio-block .clip { display: flex; align-items: center; gap: 6px; }
 #audio-block .clip span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* camera cuts lane and set panel */
+/* the camera lane sits between the beats and the audio (top is set with the other lanes above) */
+.tl-cuts { height: 20px; }
+.tl-cut { position: absolute; top: 2px; height: 16px; padding: 0 6px 0 8px; border-left: 2px solid #f0b34a; background: rgba(240, 179, 74, 0.16); color: #f6dba5; font-size: 11px; line-height: 16px; white-space: nowrap; border-radius: 0 3px 3px 0; pointer-events: none; }
+#set-block .set-row { display: grid; grid-template-columns: 4.5rem 1fr 2.2rem 1.6rem; gap: 6px; align-items: center; margin: 4px 0; font-size: 12px; }
+#set-block .set-row input[type=range] { width: 100%; }
+#set-block .set-row input[type=color] { width: 1.6rem; height: 1.3rem; padding: 0; border: 0; background: none; }
+#set-block .cam-row { display: flex; gap: 4px; align-items: center; margin: 4px 0; font-size: 12px; }
+#set-block .cam-row .cam-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#set-block .cam-row button, #set-block .set-actions button { padding: 2px 7px; font-size: 11px; }
+#set-block .set-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+#set-block h3 { margin: 10px 0 2px; font-size: 12px; font-weight: 600; opacity: .8; }
+#props-block .prop-row { display: grid; grid-template-columns: 1fr 3.6rem 3.6rem 3.4rem 1.6rem; gap: 4px; align-items: center; margin: 4px 0; font-size: 12px; }
+#props-block .prop-row.selected .prop-name { color: #f6dba5; }
+#props-block .prop-row input[type=number] { width: 100%; box-sizing: border-box; font-size: 11px; }
+#props-block .prop-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }

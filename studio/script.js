@@ -97,7 +97,7 @@ export class Script {
    */
   normalized() {
     return this.beats.map(({ id, ...raw }) => {
-      const [beat] = normalizePerformance([raw]);
+      const [beat] = normalizePerformance([raw], this.actNormalizer ? { acts: this.actNormalizer } : {});
       return { id, beat: beat || { say: '', face: null, motions: [], acts: [], wait: 0, reset: false, warnings: [] }, warnings: beat?.warnings || [] };
     });
   }

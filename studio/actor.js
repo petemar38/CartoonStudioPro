@@ -13,6 +13,7 @@ import { loadCharacter, disposeCharacter, nextFrame } from '../renderer/characte
 import { BONE_NAMES } from '../renderer/puppet/rig.js';
 import { characterById, resolveCharacter, bodyOptions } from '../core/characters.js';
 import { ensureSmoothNormals } from './normals.js';
+import { StageBody } from './stage-body.js';
 
 /** The app's root folder: what the files named in core/characters.js are relative to. */
 /** A jump in time shows the settled face: long enough for the mouth cross-fade to finish. */
@@ -43,7 +44,11 @@ export class Actor {
     this.wantedCharacter = resolveCharacter(config.character).id;
     this.characterRequest = 0;
     this.characterListeners = new Set();
+    this.stageListeners = new Set();
     this.glasses = false;
+    this.root = { x: 0, y: 0, z: 0, yaw: 0 };       // where he stands on the floor (a live walk, or the baked track's root)
+    this.findTarget = () => null;             // (id) -> where a prop, socket, mark or path is; the page sets it from the set
+    this.stageBody = null;                    // walks him about the floor (studio/stage-body.js), live
     this.playback = null;     // { track, time, playing, rate } while a baked pose track drives the body
     this.playbackListeners = new Set();
   }
@@ -93,6 +98,8 @@ export class Actor {
     this.motion = motion;
     this.puppet = motion.puppet;
     this.face = face;
+    this.stageBody = new StageBody(this.puppet, { findTarget: (id) => this.findTarget(id), onEvent: (event) => { for (const listener of this.stageListeners) listener(event); } });
+    this.stageBody.place(this.root.x, this.root.z, (this.root.yaw * 180) / Math.PI);
     this.face.glasses = this.glasses;
     this.stageView.setModel(this.model);
     this.character = character;
@@ -103,6 +110,9 @@ export class Actor {
     onStage('ready', { id: character.id, timings: loaded.timings });
     return { ok: true, id: character.id, changed: true, info: this.characterInfo };
   }
+
+  /** Events of the walking body: act-start, act-end, act-skip, note. */
+  onStageEvent(listener) { this.stageListeners.add(listener); return () => this.stageListeners.delete(listener); }
 
   onCharacterChange(listener) {
     this.characterListeners.add(listener);
@@ -119,6 +129,7 @@ export class Actor {
     if (this.playback) { this.#playbackFrame(dt); return; }
     this.time += dt;
     this.state.clock = clock;
+    if (this.stageBody) { const root = this.stageBody.update(dt, this.time); this.root.x = root.x; this.root.y = root.y; this.root.z = root.z; this.root.yaw = root.yaw; }
     const faceMotion = this.motion.update(dt, this.time, this.state, null);
     this.face.setExpression(this.state.expression);
     this.face.setViseme(this.state.speaking ? this.state.viseme : 'X');
@@ -192,7 +203,7 @@ export class Actor {
   #pose(dt = 0) {
     const { track, time } = this.playback;
     const rig = this.puppet.rig;
-    const face = track.sample(time, { q: rig.q, hips: rig.hipsPos });
+    const face = track.sample(time, { q: rig.q, hips: rig.hipsPos, root: this.root });
     rig.updateWorld();
     rig.apply();
     this.state.expression = face.expression;

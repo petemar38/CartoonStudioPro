@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CAMERA_VIEWS } from './debug-actions.js';
+import { defaultSet } from './set.js';
 
 const FLOOR_RADIUS = 3;
 const CHEST_HEIGHT = 0.62;
@@ -38,7 +39,7 @@ export class StageView {
     this.controls.maxPolarAngle = Math.PI * 0.495;          // never below the floor
     this.controls.update();
 
-    this.#lights();
+    this.applyLights(defaultSet().lights);
     this.#floor();
 
     this.actorRoot = new THREE.Group();                     // the character's place on the stage
@@ -50,18 +51,32 @@ export class StageView {
     this.resizeObserver.observe(host);
   }
 
-  #lights() {
-    // Values for three's physically based light units (r155+): a soft studio key, a cool fill, a rim.
-    this.scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x2a2f3a, 1.6));
-    const key = new THREE.DirectionalLight(0xfff1dc, 2.4);
-    key.position.set(-1.6, 2.6, 2.4);
-    this.scene.add(key);
-    const fill = new THREE.DirectionalLight(0xb9d7ff, 0.8);
-    fill.position.set(2.2, 1.2, 1.6);
-    this.scene.add(fill);
-    const rim = new THREE.DirectionalLight(0xffffff, 1.1);
-    rim.position.set(0.5, 2.2, -2.8);
-    this.scene.add(rim);
+  /** Rebuild the lights from a set's `lights` (studio/set.js). Cheap enough to call on every slider move. */
+  applyLights(lights) {
+    for (const light of this.lightNodes || []) { light.removeFromParent(); light.dispose?.(); }
+    this.lightNodes = lights.map((spec) => {
+      const light = spec.kind === 'hemisphere'
+        ? new THREE.HemisphereLight(spec.color, spec.ground, spec.intensity)
+        : new THREE.DirectionalLight(spec.color, spec.intensity);
+      if (spec.position) light.position.fromArray(spec.position);
+      light.name = `light-${spec.id}`;
+      this.scene.add(light);
+      return light;
+    });
+  }
+
+  /** Put the camera where a set's camera says (a cut, or "go to"). The orbit controls follow so a drag starts from there. */
+  applyCamera(spec) {
+    this.camera.position.fromArray(spec.position);
+    this.controls.target.fromArray(spec.target);
+    if (this.camera.fov !== spec.fov) { this.camera.fov = spec.fov; this.camera.updateProjectionMatrix(); }
+    this.controls.update();
+  }
+
+  /** The viewport camera as a set camera (to save it). */
+  cameraSpec() {
+    const round = (v) => [v.x, v.y, v.z].map((n) => Math.round(n * 1000) / 1000);
+    return { position: round(this.camera.position), target: round(this.controls.target), fov: this.camera.fov };
   }
 
   #floor() {
@@ -151,6 +166,12 @@ export class StageView {
     }
   }
 
+  /** Where the character stands on the floor and which way it faces (what a StageBody or a baked track says). */
+  setRoot({ x, y = 0, z, yaw }) {
+    this.actorRoot.position.set(x, y, z);
+    this.actorRoot.rotation.y = yaw;
+  }
+
   /** Show this model on the stage (the previous one is removed, not disposed: the caller owns it). */
   setModel(model) {
     if (this.model) this.actorRoot.remove(this.model);
@@ -183,7 +204,7 @@ export class StageView {
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
     // Debug overlays belong to the viewport, not to the picture: leave them out of the frame.
-    const hidden = [this.skeleton, this.capsules?.group, this.grid].filter((node) => node?.visible);
+    const hidden = [this.skeleton, this.capsules?.group, this.grid, ...(this.overlayNodes || [])].filter((node) => node?.visible);
     for (const node of hidden) node.visible = false;
     renderer.render(this.scene, camera);
     return {

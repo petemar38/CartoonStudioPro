@@ -42,15 +42,16 @@ export class ConversationEngine {
    *   getTelemetry () -> snapshot | null
    *   getStage    () -> { context: string } | null   non-null while Cornelius is out on the desktop:
    *               the model is then offered "act" and told what is on the stage
+   *   getSet      () -> string | null   the "[set] ..." line for the studio's props and marks (studio/set-context.js), or null
    *   getMood     () -> string | null   "[mood] ..." line for the user message (renderer/neural-controller.js), or null
    *   telemetryOptions { titles: 'full' | 'app' | 'none' }
    *   chunking    sentence chunker options
    *   onEvent     (event) -> void
    * }
    */
-  constructor({ config = {}, transport, director, getTelemetry = () => null, getStage = () => null, getMood = () => null, telemetryOptions = {}, chunking = undefined, onEvent = null }) {
+  constructor({ config = {}, transport, director, getTelemetry = () => null, getStage = () => null, getMood = () => null, getSet = () => null, telemetryOptions = {}, chunking = undefined, onEvent = null }) {
     this.config = { ...DEFAULT_LLM_CONFIG, ...config };
-    this.transport = transport; this.director = director; this.getTelemetry = getTelemetry; this.getStage = getStage; this.getMood = getMood;
+    this.transport = transport; this.director = director; this.getTelemetry = getTelemetry; this.getStage = getStage; this.getMood = getMood; this.getSet = getSet;
     this.telemetryOptions = telemetryOptions; this.chunking = chunking; this.onEvent = onEvent;
     this.history = [];
     this.abort = null;
@@ -84,11 +85,12 @@ export class ConversationEngine {
     const { config } = this;
     const desktop = Boolean(this.getStage());
     const mood = Boolean(this.getMood());
+    const set = Boolean(this.getSet());
     const system = [config.systemPrompt];
-    if (config.promptProtocol && mode !== 'none') system.push(buildProtocolPrompt(mode === 'inline' ? 'inline' : 'native', { desktop, mood }));
+    if (config.promptProtocol && mode !== 'none') system.push(buildProtocolPrompt(mode === 'inline' ? 'inline' : 'native', { desktop, mood, set }));
     const messages = [{ role: 'system', content: system.filter(Boolean).join('\n\n') }, ...this.history, { role: 'user', content: userContent }];
     const body = { model: config.model, messages, stream: true, temperature: config.temperature, max_tokens: config.maxTokens, ...config.extraBody };
-    if (mode === 'native') { body.tools = [buildToolDefinition({ desktop })]; body.tool_choice = config.toolChoice; }
+    if (mode === 'native') { body.tools = [buildToolDefinition({ desktop, set })]; body.tool_choice = config.toolChoice; }
     const headers = {};
     if (config.apiKey) headers.Authorization = `Bearer ${config.apiKey}`;
     return { url: `${String(config.baseUrl).replace(/\/+$/, '')}/chat/completions`, method: 'POST', headers, body, timeoutMs: config.timeoutMs };
@@ -122,8 +124,9 @@ export class ConversationEngine {
     const context = formatDesktopContext(this.getTelemetry(), this.telemetryOptions);
     const stage = this.getStage()?.context || '';
     const mood = this.getMood() || '';
+    const setLine = this.getSet() || '';
     const said = input.trigger ? describeTrigger(input.trigger, this.telemetryOptions) : String(input.text || '').trim();
-    const userContent = [context, stage, mood, said].filter(Boolean).join('\n');
+    const userContent = [context, stage, setLine, mood, said].filter(Boolean).join('\n');
     this.#emit('turn-start', { turn, userContent, said: input.trigger ? null : said, trigger: input.trigger || null });
 
     let summary = null; let result = null; let mode = this.#toolMode();

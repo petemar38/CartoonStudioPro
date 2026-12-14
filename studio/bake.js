@@ -27,10 +27,11 @@ export const DEFAULT_BAKE = Object.freeze({ fps: 30, seed: 1, tail: 0.8, motionA
  *   fps, seed, tail (seconds of idle after the last beat), motionAmount
  *   chunking       SentenceChunker options (must match those used to resolve)
  *   fallback       (text) -> clip, for a sentence that was never resolved (counted in `unresolved`)
+ *   stage          ({ puppet, sleep }) => StageBody | null: the walking body for acts (studio/stage-body.js); without it acts are ignored with a warning
  * }
  * @returns { track: PoseTrack, stats: { frames, seconds, ms, bytes, unresolved, warnings } }
  */
-export async function bakeScript({ items, speech, voice = '', speed = 1, makeMotion, fps = DEFAULT_BAKE.fps, seed = DEFAULT_BAKE.seed, tail = DEFAULT_BAKE.tail, motionAmount = DEFAULT_BAKE.motionAmount, chunking, fallback = null }) {
+export async function bakeScript({ items, speech, voice = '', speed = 1, makeMotion, fps = DEFAULT_BAKE.fps, seed = DEFAULT_BAKE.seed, tail = DEFAULT_BAKE.tail, motionAmount = DEFAULT_BAKE.motionAmount, chunking, fallback = null, stage = null }) {
   const started = performance.now();
   const motion = await makeMotion({ random: seededRandom(seed) });
   const { puppet } = motion;
@@ -46,12 +47,14 @@ export async function bakeScript({ items, speech, voice = '', speed = 1, makeMot
   let active = null;           // { start, cues } while a clip sounds
   let animationTime = 0;
 
+  let stageBody = null;
   const performer = new BeatPerformer({
     puppet,
     face: { setExpression: (name) => { state.expression = name; }, blink: () => motion.blink() },
     onWarning: (message) => warnings.push(message),
   });
 
+  let dropsSeen = 0;
   const step = (time, dt) => {
     performer.update(time);
     state.clock = time;
@@ -63,11 +66,15 @@ export async function bakeScript({ items, speech, voice = '', speed = 1, makeMot
       state.viseme = 'X';
     }
     animationTime += dt;
+    const root = stageBody ? stageBody.update(dt, animationTime) : null;
     const face = motion.update(dt, animationTime, state, null);
     const viseme = VISEMES.includes(state.viseme) ? state.viseme : 'X';
     track.push(rig.bones.map((bone) => bone.quaternion), hipsBone.position, {
       blink: face.blink, gazeX: face.gazeX, gazeY: face.gazeY, viseme, expression: state.expression, speaking: state.speaking,
-    });
+    }, root, stageBody ? stageBody.held : null);
+    if (stageBody) {
+      while (dropsSeen < stageBody.drops.length) { track.drops.push({ time: (track.frames - 1) / track.fps, ...stageBody.drops[dropsSeen] }); dropsSeen += 1; }
+    }
   };
 
   const sources = new Map();                      // director beat id -> script id
@@ -84,6 +91,8 @@ export async function bakeScript({ items, speech, voice = '', speed = 1, makeMot
     onPlayEnd: () => { active = null; },
   });
 
+  stageBody = stage ? stage({ puppet, sleep: vt.sleep }) : null;
+  performer.stage = stageBody;
   const synthesizer = speech.synthesizer({ voice, speed });
   const director = new PerformanceDirector({
     tts: synthesizer,

@@ -89,50 +89,72 @@ The heart of v4. Performances stop being live-only and become something you can 
   frame.
   Learned: `studio/exporter.js` (frames by seek + `StageView#captureFrame`, v3's session/frame/finalize routes), `studio/mixdown.js` + `studio/wav.js` (pure PCM mix, same bus gains as playback). `scripts/lib/export-route.js` is the dev server's twin with the FFmpeg on your PATH; tests run it against real FFmpeg.
 
-## Phase 5: stage and props
+## Phase 5: stage and props (done, 2026-12-14)
 
-- [ ] **5.1 Lighting and camera rigs.** Port v3 `stage/lighting.js` (key/fill/rim, editable) and
+- [x] **5.1 Lighting and camera rigs.** Port v3 `stage/lighting.js` (key/fill/rim, editable) and
   `stage/camera_director.js` (named cameras, cuts on the timeline). Re-tune light intensities for 0.180.
-- [ ] **5.2 Props.** Port prop loading, catalog, transform gizmo and serialisation (`stage/props_*.js`,
+  Learned: not a port. v3's lighting.js and camera_director.js are 1700 lines of editor; v4 keeps the data (`studio/set.js`: lights, named cameras, cuts; pure, saved in the project) and a small panel (`studio/set-panel.js`). Cuts are a lane on the timeline; the camera follows them on scrub, play and export (export seeks per frame, so it needs no extra code). Light values are the 0.180 ones from phase 2. `import * as Set` shadows the global `Set`: don't.
+- [x] **5.2 Props.** Port prop loading, catalog, transform gizmo and serialisation (`stage/props_*.js`,
   `props/prop_catalog.js`, `transforms/gizmo.js`), without anything that plays clips.
-- [ ] **5.3 Sockets.** Port `props/socket_*.js` and `props/smart_object*.js`: named points on props (seat, handle,
+  Learned: props are catalog entries made of coloured primitives (`studio/props.js`), so no model files are needed; a prop is `{id, type, position, yaw, scale, color}` and always stands on the floor. Drawing (`studio/prop-view.js`) is rebuilt from the data on every change; dragging on the floor goes through the production, so it is saved and undone like any edit. v3's gizmo (1000 lines) is replaced by floor drag plus x / z / turn numbers.
+- [x] **5.3 Sockets.** Port `props/socket_*.js` and `props/smart_object*.js`: named points on props (seat, handle,
   screen). These become the targets of acts in phases 6 and 7.
-- [ ] **5.4 The `[stage]` line.** Describe the set to the model the way the avatar describes the desktop: props,
+  Learned: a socket is `{id, kind, at, yaw}` in the prop's frame (kinds: seat, entry, surface, hand, screen). `listTargets(set)` / `findTarget(set, 'chair1.seat')` give world position and facing; a bare prop id means its entry socket. Floor marks are targets too (`mark1`). Phases 6 and 7 aim acts at these ids.
+- [x] **5.4 The `[stage]` line.** Describe the set to the model the way the avatar describes the desktop: props,
   sockets and marks with ids and positions, kept short. *Done when* the mock model can be asked about a named prop.
-- [ ] **5.5 Import a v3 set.** Read props, cameras, lights and backdrop from a v3 project file (not its waypoints,
+  Learned: the avatar already uses `[stage]` for the desktop (the protocol, the mock and the tests key on it), so v4's line is **`[set]`** (`studio/set-context.js`, one line, ids and positions, ≤12 items). The engine takes `getSet`; the protocol prompt gets `SET_PROMPT` only when the line is sent (not for an empty set). The mock answers "where is the table?" from the line (`setScene` in `core/demo-script.js`). Acts (phases 6-7) will name these ids.
+- [x] **5.5 Import a v3 set.** Read props, cameras, lights and backdrop from a v3 project file (not its waypoints,
   trims or clips). *Done when* the `pt4_pilot` set appears in v4.
-- [ ] **5.6 Backdrops and the TV prop** (`stage/backdrop_*.js`, `stage/prop_screen*.js`), if still wanted.
+  Learned: `studio/v3-import.js` reads camera, lighting (azimuth/elevation → key position), stage cameras (their enabled spans become cuts, frame ÷ the file's fps), props (guessed from stock type/name; rotation radians → degrees) and the image plate, and reports what it left out (clips, waypoints, speech, unmatched props). Use the file chooser in the Set panel on a v3 project, e.g. `pt4_pilot.json`: it has no props or stage cameras, so you get its camera, lighting and the lab backdrop. `set.import-v3-sample` does the same offline. The backdrop URL `/assets/scenes/lab.jpg` resolves on the box (v3's assets) but not on the dev server.
+- [x] **5.6 Backdrops and the TV prop** (`stage/backdrop_*.js`, `stage/prop_screen*.js`), if still wanted.
+  Learned: a backdrop is one textured plane behind the stage (`set.backdrop`, a path or http(s) address); a TV's `image` shows on its screen part. No video yet.
 
-## Phase 6: walking on the stage
+## Phase 6: walking on the stage (done, 2026-12-14)
 
 The avatar walks along a 1D screen floor; `core/desktop-gait.js` already places feet on a 2D ground plane.
 
-- [ ] **6.1 Stage acts in the protocol.** `walk` to a mark, a prop or a socket; `turn` to face something; `stop`.
+- [x] **6.1 Stage acts in the protocol.** `walk` to a mark, a prop or a socket; `turn` to face something; `stop`.
   Start from `core/desktop-spec.js` / `desktop-protocol.js` (copy to `stage-spec.js` / `stage-protocol.js`;
   leave the desktop ones for the avatar).
-- [ ] **6.2 Stage actor.** Moves the body root along a path on the floor (straight, then curves from v3's
+  Learned: `core/stage-protocol.js` (walk / turn / stop; `to` = prop, socket, mark, path, place word or [x, z]; `face`, `speed`). The studio installs it with `useActNormalizer` so the model, the editor and the test bench all read acts the same way; the avatar's desktop normaliser stays the default for its own tests. The prompt (`SET_PROMPT`) and the native tool schema teach it only while a `[set]` line is sent.
+- [x] **6.2 Stage actor.** Moves the body root along a path on the floor (straight, then curves from v3's
   `animation/splines.js`), turning on the spot when needed, and feeds `Gait` for the footsteps.
   *Done when* the foot-slip metric from the avatar's tests stays at 0 on straight, curved and turning paths.
-- [ ] **6.3 Paths in the editor.** Draw a path or drop a mark on the floor (ideas from v3 `animation/pathlines.js`);
+  Learned: `core/stage-actor.js` plans turn → travel (eased, rounded-corner path from `core/stage-path.js`) → turn → settle and feeds the avatar's `Gait` unchanged; `studio/stage-body.js` pairs it with the avatar's `DesktopPuppet` (copied to `renderer/desktop/`) which poses legs, arms and ankle goals. The model is turned by the root, not by the `body.turn` channel, so feet are given in the turned frame. The foot-slip check is on the planted spot `(px, pz)`: 0 at 30 to 120 fps, jittered frames, on straight, curved, turning and there-and-back walks. The rig is only taken over while an act runs or the feet settle, so scripts without acts bake exactly as before.
+- [x] **6.3 Paths in the editor.** Draw a path or drop a mark on the floor (ideas from v3 `animation/pathlines.js`);
   acts can name it.
-- [ ] **6.4 Bake with locomotion.** The bake records the root transform too; scrubbing a walk is exact.
+  Learned: paths are `set.paths` (named polylines, 2 to 12 points, saved in the project); drag the dots on the floor (green start, gold end) or use + / - point in the panel. A walk can name one (`path1`) and follows it with rounded corners.
+- [x] **6.4 Bake with locomotion.** The bake records the root transform too; scrubbing a walk is exact.
+  Learned: `PoseTrack.root` (x, z, yaw per frame, +12 bytes a frame) is sampled with the short way round for yaw; playback, scrubbing and export put the character's group there (`actor.onPlayback` moves it at once, so an export that seeks frame by frame is right). In a bake `whenDone` waits on the virtual clock (`vt.sleep`), so an act-only beat cannot hang. Moving a prop makes a bake stale only for scripts that have acts.
 
-## Phase 7: sitting, grabbing, looking
+## Phase 7: sitting, grabbing, looking (done, 2026-12-14)
 
-- [ ] **7.1 Sit and stand** on a seat socket: walk to its entry point, turn, lower the hips with free legs
-  (`setStance`, as on the desktop's title bar), and back up.
-- [ ] **7.2 Grab and release** a hand socket: `scheduleReach` with a `{ world }` target, then parent the prop to
-  the hand bone until release.
-- [ ] **7.3 Look at** a prop, a mark or the active camera (head, eyes, torso share).
-- [ ] *Done when* a walk, sit, talk, stand scene runs from beats alone, with no clips.
+- [x] **7.1 Sit and stand** on a seat socket: walk to its entry point, turn, lower the hips with free legs
+  (`setStance`, as on the desktop's title bar), and back up. *Done 2026-12-14.* Learned: `sit`/`stand` are stage verbs;
+  `sit` takes a prop id (its `seat` socket) and walks to its entry point first; asking to walk from a seat stands up
+  first. A sit or stand under way is atomic (`cancel` finishes it, so he is never half way down). Root height `y` is now
+  part of `PoseTrack.root` (x, y, z, yaw; 16 B/frame). The cartoon's thighs are 0.37 above his soles, so the catalog
+  chair is 0.3 high: he sinks onto it. Legs are free while seated (`feet.*.free`), hands rest on the thighs.
+- [x] **7.2 Grab and release** a hand socket: `scheduleReach` with a `{ world }` target, then parent the prop to
+  the hand bone until release. *Done 2026-12-14.* Learned: `grab` walks to the prop's entry socket, stoops if the grip
+  is low (new `stoop` stance), reaches with the nearer hand, then carries it in front of him; `release` takes a
+  surface, mark, point or nothing (just ahead of his feet). The bake records what is in a hand per frame
+  (`PoseTrack.carry`, `carried`) and where things were put down (`drops`); `PoseTrack.propsAt(time)` says where every
+  moving prop is, and `PropLayer.follow` puts it in the hand bone or at the drop. His arms are short: floor props have
+  to be big (the ball is 0.14 radius) and the entry socket close (0.24); the hand ends about 0.1 from the grip.
+- [x] **7.3 Look at** a prop, a mark or the active camera (head, eyes, torso share). *Done 2026-12-14.* Learned: `look`
+  is a standing order, not a move: it stays until `look ahead`, and the bearing is recomputed every frame, so he keeps
+  his eyes on a thing while he walks. Head takes 65% of the turn (to 55 degrees), then torso (to 22), then the eyes.
+  "The camera" means the viewer side (+z), not the active camera of a cut. Props have a `.center` target to look at.
+- [x] *Done when* a walk, sit, talk, stand scene runs from beats alone, with no clips. (`walk.scene-script`: look at the TV, sit, talk, stand, pick up the ball; 51 s, no warnings. Phase 7 done 2026-12-14.)
 
-## Phase 8: directing with a model
+## Phase 8: directing with a model (done, 2026-12-14)
 
-- [ ] **8.1 Director panel writes the script.** A prompt appends beats to the script (instead of only performing
+- [x] **8.1 Director panel writes the script.** *Done 2026-12-14.* Learned: the beats come back normalised, so `beatToAuthoring` + `authorAct` turn them back into what a script keeps (round trip tested); the model sees a `[script]` line (last 6 beats) so a second direction carries on; the first beat of a take keeps `written` (direction, exact request, original) for 8.3. A prompt appends beats to the script (instead of only performing
   live); the user edits them. DeepSeek flash by default, Gemini switchable (`server/llm_providers.json`).
-- [ ] **8.2 Studio protocol prompt.** The avatar's prompt with stage acts and the `[stage]` line; examples from
+- [x] **8.2 Studio protocol prompt.** *Done 2026-12-14* (`SCRIPT_WRITER_PROMPT`, `STAGE_EXAMPLES` in the `[set]` prompt, tested valid). Examples from real edited scripts still need real use: export some takes (8.3) and swap them in. The avatar's prompt with stage acts and the `[stage]` line; examples from
   real edited scripts.
-- [ ] **8.3 Export for fine-tuning.** Edited scripts written in the avatar's SFT format
+- [x] **8.3 Export for fine-tuning.** *Done 2026-12-14* (`studio/sft-export.js`, "Training data" button, `director.export-sft`; merged format, `meta.edited` marks hand-corrected takes). Not wired to the avatar's train/val/eval splitting: do that when there is enough data. Edited scripts written in the avatar's SFT format
   (cornelius-avatar `scripts/export-sft.js`), so studio work becomes training data for the small local models.
 
 ## Open items not tied to a phase

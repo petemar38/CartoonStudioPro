@@ -13,6 +13,9 @@
 import { DEMO_SCENES } from '../core/demo-script.js';
 import { EXPRESSIONS } from '../core/puppet-spec.js';
 import { CHARACTERS } from '../core/characters.js';
+import { defaultSet } from './set.js';
+import { PROP_TYPES } from './props.js';
+import { V3_SAMPLE } from './v3-import.js';
 
 /** Gesture presets: valid puppet protocol, performed with simulated speech timing. */
 export const GESTURES = Object.freeze([
@@ -76,6 +79,8 @@ export const CAMERA_VIEWS = Object.freeze({
  *   actor                Actor
  *   providers()          the provider list the page has; reloadProviders() -> Promise
  *   selectProvider(id) -> boolean
+ *   exportTrainingData() -> { ok, examples, edited }   download the written takes as SFT .jsonl
+ *   write(text, { after }) -> { ok, added }   ask the model for beats and add them to the script (nothing is performed)
  *   debugState()         window.studio.getDebugState()
  *   events               the event log array
  *   clearWarnings()
@@ -239,6 +244,132 @@ export function createDebugActions(api) {
       return { ok: first.equals(second), frames: second.frames, filename: saved.filename };
     },
   });
+
+  // ---- set: lights, cameras, cuts (5.1) -------------------------------------------------------------
+  add({ id: 'set.dim-key', group: 'Set', label: 'Dim the key light', title: 'Key light to 0.4; "Reset lights" brings it back', run: async () => { api.production.setLight('key', { intensity: 0.4 }); return { ok: true, key: api.production.set.lights.find((l) => l.id === 'key').intensity }; } });
+  add({ id: 'set.reset-lights', group: 'Set', label: 'Reset lights', run: async () => { for (const light of defaultSet().lights) api.production.setLight(light.id, light); return { ok: true }; } });
+  add({ id: 'set.save-camera', group: 'Set', label: 'Save the view as a camera', run: async () => { const camera = api.production.addCamera(api.view.cameraSpec()); return { ok: true, camera: camera.id }; } });
+  add({ id: 'set.demo-cuts', group: 'Set', label: 'Demo cuts: front, face, wide', title: 'Cuts at 0, 2 and 4 s; scrub or play the bake to see them', run: async () => { for (const [time, camera] of [[0, 'front'], [2, 'face'], [4, 'wide']]) api.production.addCut(time, camera); return { ok: true, cuts: api.production.set.cuts.length }; } });
+  add({ id: 'set.clear-cuts', group: 'Set', label: 'Clear cuts', run: async () => { api.production.clearCuts(); return { ok: true }; } });
+  add({ id: 'set.import-v3-sample', group: 'Set', label: 'Import a v3-shaped sample set', title: 'Camera, lighting, a cut, a chair, a TV and a backdrop, in the shape of a v3 project. The real thing: the file chooser in the Set panel.', run: async () => { const report = api.production.importV3(structuredClone(V3_SAMPLE)); return { ok: true, ...report }; } });
+  add({ id: 'set.backdrop', group: 'Set', label: 'Backdrop: studio favicon', title: 'Any picture path works; this one ships with the studio', run: async () => ({ ok: true, backdrop: api.production.setBackdrop({ image: '/studiov4/studio/favicon.svg', name: 'Favicon' }) }) });
+  add({ id: 'set.backdrop-clear', group: 'Set', label: 'No backdrop', run: async () => { api.production.setBackdrop(null); return { ok: true }; } });
+  add({ id: 'set.print', group: 'Set', label: 'Set to console', run: async () => { console.info('[studio] set', JSON.stringify(api.production.set, null, 1)); return { ok: true, lights: api.production.set.lights.length, cameras: api.production.set.cameras.length, cuts: api.production.set.cuts.length }; } });
+
+  // ---- props, sockets, marks (5.2, 5.3) --------------------------------------------------------------------
+  PROP_TYPES.forEach((type, index) => add({ id: `prop.add-${type}`, group: 'Props', label: `Add ${type}`, run: async () => { const prop = api.production.addProp(type, { position: [-0.9 + (index % 3) * 0.9, 0, -0.8 - Math.floor(index / 3) * 0.7], yaw: 0 }); return { ok: true, prop: prop.id }; } }));
+  add({ id: 'prop.add-mark', group: 'Props', label: 'Add a floor mark', run: async () => { const mark = api.production.addMark({ position: [0, 0, 1.2], yaw: 180 }); return { ok: true, mark: mark.id }; } });
+  add({ id: 'prop.add-path', group: 'Props', label: 'Add a curved path', run: async () => { const path = api.production.addPath({}); return { ok: true, path: path.id }; } });
+  add({ id: 'prop.sockets', group: 'Props', label: 'Show sockets', title: 'Dots and arrows on every socket and mark', run: async () => { const box = document.querySelector('#prop-sockets'); const on = api.propLayer().toggleSockets(api.production.set, !api.propLayer().showSockets); if (box) box.checked = on; return { ok: true, on }; } });
+  add({ id: 'prop.targets', group: 'Props', label: 'List the targets', title: 'Every socket and mark an act could aim at, to the console', run: async () => { const targets = api.production.targets(); console.info('[studio] targets', JSON.stringify(targets, null, 1)); return { ok: true, targets: targets.map((t) => t.id) }; } });
+  add({ id: 'prop.tv-image', group: 'Props', label: 'Put a picture on the TV', title: 'Adds a TV if there is none; the picture is the studio favicon', run: async () => { let tv = api.production.set.props.find((p) => p.type === 'tv'); if (!tv) tv = api.production.addProp('tv', { position: [0, 0, -1.2] }); return { ok: true, prop: api.production.updateProp(tv.id, { image: '/studiov4/studio/favicon.svg' }).id }; } });
+  add({ id: 'prop.clear', group: 'Props', label: 'Remove all props and marks', run: async () => { api.production.clearProps(); return { ok: true }; } });
+
+  // ---- walking (phase 6) --------------------------------------------------------------------------------
+  const walkLive = (label, act, say) => async () => { const result = await api.perform([{ say, act }], { liveSpeech: false }); return { ...result, label }; };
+  add({ id: 'walk.center', group: 'Walking', label: 'Walk to the centre', run: walkLive('center', { do: 'walk', to: 'center' }, 'Back to the middle.') });
+  add({ id: 'walk.left', group: 'Walking', label: 'Walk left', run: walkLive('left', { do: 'walk', to: 'left', face: 'viewer' }, 'Over to the left.') });
+  add({ id: 'walk.right', group: 'Walking', label: 'Walk right', run: walkLive('right', { do: 'walk', to: 'right', face: 'viewer' }, 'And to the right.') });
+  add({ id: 'walk.prop', group: 'Walking', label: 'Walk to the first prop', title: 'Adds a chair if the floor is empty; stops at its entry point, facing it', run: async () => { const { production } = api; if (!production.set.props.length) production.addProp('chair', { position: [1.2, 0, -0.6], yaw: 270 }); const id = production.set.props[0].id; const result = await api.perform([{ say: `I will go and stand by the ${id}.`, act: { do: 'walk', to: id } }], { liveSpeech: false }); return { ...result, prop: id }; } });
+  add({ id: 'walk.path', group: 'Walking', label: 'Walk along a path', title: 'Adds a curved path if there is none', run: async () => { const { production } = api; if (!production.set.paths.length) production.addPath({}); const id = production.set.paths[0].id; const result = await api.perform([{ say: 'Taking the scenic route.', act: { do: 'walk', to: id } }], { liveSpeech: false }); return { ...result, path: id }; } });
+  add({ id: 'walk.turn', group: 'Walking', label: 'Turn to the viewer', run: walkLive('turn', { do: 'turn', to: 'viewer' }, 'Hello again.') });
+  add({ id: 'walk.sit', group: 'Walking', label: 'Sit on the first chair', title: 'Adds a chair if there is none; walks to it, turns and sits', run: async () => { const { production } = api; let chair = production.set.props.find((p) => p.type === 'chair'); if (!chair) chair = production.addProp('chair', { position: [1.2, 0, -0.6], yaw: 270 }); const id = chair.id ?? production.set.props.find((p) => p.type === 'chair').id; const result = await api.perform([{ say: 'I think I will sit down for this one.', act: { do: 'sit', to: id } }], { liveSpeech: false }); return { ...result, chair: id }; } });
+  add({ id: 'walk.look-prop', group: 'Walking', label: 'Look at the first prop', run: async () => { const { production } = api; if (!production.set.props.length) production.addProp('table', { position: [1.1, 0, -0.3], yaw: 270 }); const id = production.set.props[0].id; const result = await api.perform([{ say: `That ${id} over there has caught my eye.`, act: { do: 'look', to: id } }], { liveSpeech: false }); return { ...result, prop: id }; } });
+  add({ id: 'walk.look-viewer', group: 'Walking', label: 'Look at the viewer', run: walkLive('look', { do: 'look', to: 'viewer' }, 'Hello there, you.') });
+  add({ id: 'walk.look-ahead', group: 'Walking', label: 'Look straight ahead again', run: walkLive('look', { do: 'look', to: 'ahead' }, 'Back to normal.') });
+  add({ id: 'walk.stand', group: 'Walking', label: 'Stand up', run: walkLive('stand', { do: 'stand' }, 'Right, up we get.') });
+  add({ id: 'walk.stop', group: 'Walking', label: 'Stop where he is', run: async () => { api.actor.stageBody?.cancel(); return { ok: true }; } });
+  add({ id: 'walk.place-home', group: 'Walking', label: 'Put him back at the origin', run: async () => { api.actor.stageBody?.place(0, 0, 0); return { ok: true }; } });
+  add({
+    id: 'walk.script', group: 'Walking', label: 'Script: walk to the chair, sit-less', title: 'Loads a three-beat script that walks to a chair and a mark, then bakes and shows it',
+    run: async () => {
+      const { production } = api;
+      production.clearProps();
+      production.addProp('chair', { position: [1.1, 0, -0.5], yaw: 270 });
+      production.addMark({ position: [-0.8, 0, 0.6], yaw: 180 });
+      production.script.replaceAll([
+        { say: 'Right, let me go over to the chair.', face: 'focused', act: { do: 'walk', to: 'chair1' } },
+        { say: 'Nice spot. Now back to my mark.', face: 'happy', act: { do: 'walk', to: 'mark1' } },
+        { say: 'And that is how you do it.', face: 'happy' },
+      ]);
+      const { track, stats } = await production.bake();
+      production.show();
+      return { ok: track.hasLocomotion, frames: stats.frames, seconds: Number(stats.seconds.toFixed(2)), warnings: stats.warnings };
+    },
+  });
+
+  add({
+    id: 'walk.grab-script', group: 'Walking', label: 'Script: pick up the ball, put it on the table', title: 'Walks to a ball, picks it up, carries it to a table and sets it down. No clips.',
+    run: async () => {
+      const { production } = api;
+      production.clearProps();
+      production.addProp('ball', { position: [-0.9, 0, 0.5] });
+      production.addProp('table', { position: [1.0, 0, -0.4], yaw: 270 });
+      production.script.replaceAll([
+        { say: 'Ah, a ball. Let me pick that up.', face: 'happy', act: { do: 'grab', to: 'ball1' } },
+        { say: 'Right, and over to the table with it.', face: 'focused', act: { do: 'release', to: 'table1' } },
+        { say: 'There. Safe and sound.', face: 'happy' },
+      ]);
+      const { track, stats } = await production.bake();
+      production.show();
+      return { ok: track.hasLocomotion && track.drops.length === 1, frames: stats.frames, seconds: Number(stats.seconds.toFixed(2)), warnings: stats.warnings, drops: track.drops };
+    },
+  });
+  add({
+    id: 'walk.sit-script', group: 'Walking', label: 'Script: walk, sit, talk, stand', title: 'Walk to a chair, sit and talk, stand and go to the mark. No clips.',
+    run: async () => {
+      const { production } = api;
+      production.clearProps();
+      production.addProp('chair', { position: [1.1, 0, -0.5], yaw: 270 });
+      production.addMark({ position: [-0.8, 0, 0.6], yaw: 180 });
+      production.script.replaceAll([
+        { say: 'Let me sit for this.', face: 'focused', act: { do: 'sit', to: 'chair1' } },
+        { say: 'Much better. Now where was I?', face: 'happy' },
+        { say: 'Right, back on my feet.', face: 'happy', act: [{ do: 'stand' }, { do: 'walk', to: 'mark1' }] },
+      ]);
+      const { track, stats } = await production.bake();
+      production.show();
+      return { ok: track.hasLocomotion, frames: stats.frames, seconds: Number(stats.seconds.toFixed(2)), warnings: stats.warnings };
+    },
+  });
+
+  add({
+    id: 'walk.scene-script', group: 'Walking', label: 'Script: the whole scene (walk, look, sit, talk, stand)', title: 'Looks at the TV, walks to the chair, sits and talks, then stands and picks up the ball. No clips.',
+    run: async () => {
+      const { production } = api;
+      production.clearProps();
+      production.addProp('tv', { position: [-1.5, 0, 0.5], yaw: 90 });
+      production.addProp('chair', { position: [0.9, 0, 0.2], yaw: 270 });
+      production.addProp('ball', { position: [-1.0, 0, 0.4] });
+      production.script.replaceAll([
+        { say: 'Right, what is on the telly?', face: 'happy', act: { do: 'look', to: 'tv1' } },
+        { say: 'Let me get comfortable.', face: 'happy', act: { do: 'sit', to: 'chair1' } },
+        { say: 'Lovely. Now, I do like a good chat.', face: 'happy', act: { do: 'look', to: 'viewer' } },
+        { say: 'Time to move. What is that over there?', face: 'focused', act: [{ do: 'stand' }, { do: 'look', to: 'ball1' }] },
+        { say: 'A ball. I will take that.', face: 'happy', act: { do: 'grab', to: 'ball1' } },
+        { say: 'And that is the whole scene.', face: 'happy', act: { do: 'look', to: 'ahead' } },
+      ]);
+      const { track, stats } = await production.bake();
+      production.show();
+      return { ok: track.hasLocomotion && track.carried.length === 1, frames: stats.frames, seconds: Number(stats.seconds.toFixed(2)), warnings: stats.warnings };
+    },
+  });
+
+  // ---- director: writing the script ---------------------------------------------------------------
+  add({
+    id: 'director.write-demo', group: 'Director', label: 'Write beats from a direction (mock model)', title: 'Uses the mock provider: adds a table, then asks it to write "walk to the table" into the script',
+    run: async () => {
+      const { production } = api;
+      api.selectProvider?.('mock');
+      production.clearProps();
+      production.addProp('table', { position: [1.0, 0, -0.3], yaw: 270 });
+      production.script.replaceAll([{ say: 'Here we go.', face: 'happy' }]);
+      const result = await api.write('walk to the table1', { after: null });
+      return { ok: result.ok, added: result.added, script: production.script.list().map((b) => ({ id: b.id, say: b.say, act: b.act })) };
+    },
+  });
+
+  add({ id: 'director.export-sft', group: 'Director', label: 'Export the written takes as training data', run: async () => api.exportTrainingData() });
 
   // ---- camera ------------------------------------------------------------------------------------
   for (const [name, view] of Object.entries(CAMERA_VIEWS)) {

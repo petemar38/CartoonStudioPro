@@ -15,7 +15,8 @@ import { createProceduralSpeech, expressionForText } from '../renderer/visemes.j
 import { BeatPerformer } from '../core/performer.js';
 import { PerformanceDirector } from '../core/director.js';
 import { ConversationEngine } from '../core/conversation.js';
-import { normalizePerformance, looksLikePerformance } from '../core/protocol.js';
+import { normalizePerformance, looksLikePerformance, useActNormalizer } from '../core/protocol.js';
+import { normalizeStageActs } from '../core/stage-protocol.js';
 import { parseLenient } from '../core/lenient-json.js';
 import { DEMO_SCENES, demoScene } from '../core/demo-script.js';
 import { scriptToSseFrames } from '../core/mock-llm.js';
@@ -25,7 +26,13 @@ import { createDebugActions } from './debug-actions.js';
 import { mountDebugMenu } from './debug-menu.js';
 import { Production, SAMPLE_SCRIPT } from './production.js';
 import { Timeline } from './timeline.js';
+import { SetPanel, followSet } from './set-panel.js';
+import { describeSet } from './set-context.js';
+import { PropLayer } from './prop-view.js';
+import { PropPanel } from './prop-panel.js';
 import { ScriptEditor } from './script-editor.js';
+import { ScriptWriter } from './script-writer.js';
+import { sftJsonl, sftExamples } from './sft-export.js';
 import { ProjectStore } from './project.js';
 import { AudioPlayback, AudioSync, clipsOf } from './audio-lane.js';
 import { AudioPanel } from './audio-panel.js';
@@ -36,7 +43,7 @@ const elements = {
   status: $('#status'), mode: $('#mode-label'), dot: $('#status-dot'), loading: $('#loading'),
   caption: $('#caption'), reasoning: $('#reasoning'), viewport: $('#viewport'),
   provider: $('#provider'), providerNote: $('#provider-note'), prompt: $('#prompt'),
-  ask: $('#ask'), speak: $('#speak'), stop: $('#stop'), showReasoning: $('#show-reasoning'),
+  ask: $('#ask'), write: $('#write'), speak: $('#speak'), stop: $('#stop'), showReasoning: $('#show-reasoning'),
   scene: $('#scene'), beatsJson: $('#beats-json'), perform: $('#perform'), playScene: $('#play-scene'), demo: $('#demo'), useTts: $('#use-tts'),
   character: $('#character'), characterNote: $('#character-note'), voice: $('#voice'), motion: $('#motion'), motionValue: $('#motion-value'), glasses: $('#glasses'),
   warnings: $('#warnings'), timeline: $('#timeline'),
@@ -53,11 +60,15 @@ let performer;
 let liveEngine;
 let demoEngine;
 let production;
+// Acts in this studio are the stage's (walk, turn, stop), whoever writes the beat: the model, the editor or the test bench.
+useActNormalizer((raw, warnings) => normalizeStageActs(raw, warnings, (id) => Boolean(production?.findTarget(id))));
 let timeline;
 let scriptEditor;
+let scriptWriter;
 let audioPlayback;
 let audioSync;
 let audioPanel;
+let propLayer;
 const projectStore = new ProjectStore();
 let providers = { default: null, providers: [] };
 let switching = false;
@@ -221,17 +232,20 @@ function currentProvider() {
 function applyProvider() {
   const provider = currentProvider();
   elements.ask.disabled = !provider;
+  elements.write.disabled = !provider;
   elements.providerNote.textContent = provider && !provider.available ? `${provider.label} has no API key on the server yet; asking it will fail. See server/README.md.` : '';
   if (!provider) return;
   localStorageSet('studiov4-provider', provider.id);
-  liveEngine?.setConfig({
+  const settings = {
     baseUrl: `/api/llm/${provider.id}/v1`,
     model: provider.model,
     toolMode: provider.toolMode,
     startsInThink: provider.startsInThink,
     maxTokens: provider.maxTokens,
     temperature: provider.temperature,
-  });
+  };
+  liveEngine?.setConfig(settings);
+  scriptWriter?.setConfig(settings);
 }
 
 /** Select a provider by id (the debug actions use it). Returns false if the server does not offer it. */
@@ -302,6 +316,7 @@ function onEngineEvent(event) {
 function stopAll(message = 'Stopped.') {
   runToken += 1;
   liveEngine?.cancel();
+  scriptWriter?.cancel();
   demoEngine?.cancel();
   director?.cancel();
   player.stop(false);
@@ -377,6 +392,37 @@ async function askModel(text = elements.prompt.value.trim()) {
   if (result?.ok) finishRun(token, `Answered • ${result.beats} beat${result.beats === 1 ? '' : 's'}`);
   else if (!result?.cancelled && token === runToken) { elements.stop.disabled = true; setMode('READY'); actor?.setThinking(false); }
   return result;
+}
+
+/**
+ * Send the direction to the language model and write what comes back into the script (nothing is performed): the user then
+ * reads and edits the beats and bakes them. Goes after the selected beat, else at the end.
+ */
+async function writeScript(text = elements.prompt.value.trim(), { after = scriptEditor?.selected ?? null } = {}) {
+  if (!actor?.ready || switching || !scriptWriter) return { ok: false, error: 'not ready' };
+  if (!currentProvider()) { setStatus('No language model is available from the studio server.', true); return { ok: false, error: 'no provider' }; }
+  if (!text) { setStatus('Type a direction first.', true); elements.prompt.focus(); return { ok: false, error: 'empty' }; }
+  const token = beginRun({ llm: 'live', speech: 'offline', mode: 'WRITING', status: `Asking ${currentProvider().label} to write the next beats…` });
+  const result = await scriptWriter.write(text, { after });
+  for (const warning of result.warnings || []) addWarning(warning);
+  if (result.ok) {
+    scriptEditor.select(result.added[0]);
+    finishRun(token, `Wrote ${result.added.length} beat${result.added.length === 1 ? '' : 's'} into the script • Bake to hear and see them`);
+  } else if (!result.cancelled && token === runToken) {
+    elements.stop.disabled = true; setMode('READY');
+    setStatus(`The model wrote nothing (${result.error}).`, true);
+  }
+  return result;
+}
+
+/** The takes the model wrote into the script, with the user's edits, as fine-tuning examples (downloads a .jsonl). */
+function exportTrainingData() {
+  const options = { persona: config.llm?.systemPrompt || '', project: production.name || '' };
+  const examples = sftExamples(production.script.list(), options);
+  if (!examples.length) { setStatus('Nothing to export: write some beats into the script with "Write into script" first.', true); return { ok: false, examples: 0 }; }
+  download('studio-sft.jsonl', sftJsonl(production.script.list(), options), 'application/x-ndjson');
+  setStatus(`Exported ${examples.length} training example${examples.length === 1 ? '' : 's'} (${examples.filter((e) => e.meta.edited).length} edited by hand).`);
+  return { ok: true, examples: examples.length, edited: examples.filter((e) => e.meta.edited).length };
 }
 
 /** Perform a puppet payload exactly as a model would send it (object, array or JSON text). */
@@ -486,18 +532,18 @@ function debugState() {
     view: view.getDebugState(),
     fps: Math.round(fps * 10) / 10,
     speech: player.getDebugState(),
-    pipeline: { mode: session.mode, directorIdle: director.idle, liveBusy: liveEngine.busy, demoBusy: demoEngine.busy, switching, provider: currentProvider()?.id || null },
+    pipeline: { mode: session.mode, directorIdle: director.idle, liveBusy: liveEngine.busy, writerBusy: Boolean(scriptWriter?.busy), demoBusy: demoEngine.busy, switching, provider: currentProvider()?.id || null },
   };
 }
 
 function mountDebug() {
   const actions = createDebugActions({
-    perform: performPayload, startDemo, ask: askModel, speak: speakText, stop: stopAll,
+    perform: performPayload, startDemo, ask: askModel, write: writeScript, exportTrainingData, speak: speakText, stop: stopAll,
     setExpression, blink: () => actor.blink(), setGlasses: (on) => { elements.glasses.checked = on; actor.setGlasses(on); },
     setCharacter: switchCharacter, view, actor,
     providers: () => providers, reloadProviders: loadProviders, selectProvider,
     debugState, events: eventLog, clearWarnings, download, toggleHud,
-    production, sampleScript: SAMPLE_SCRIPT, timeline: () => timeline, projectStore, saveProject, openProject, refreshProjects, exportVideo, audioPanel: () => audioPanel, audioPlayback: () => audioPlayback,
+    production, propLayer: () => propLayer, sampleScript: SAMPLE_SCRIPT, timeline: () => timeline, projectStore, saveProject, openProject, refreshProjects, exportVideo, audioPanel: () => audioPanel, audioPlayback: () => audioPlayback,
   });
   return mountDebugMenu({
     actions, drawer: elements.debugDrawer, toggle: elements.debugToggle,
@@ -621,6 +667,8 @@ function bindInterface() {
   elements.projectSave.addEventListener('click', () => saveProject().catch((error) => setStatus(error.message, true)));
   elements.projectOpen.addEventListener('click', () => openProject().catch((error) => setStatus(error.message, true)));
   elements.ask.addEventListener('click', () => askModel());
+  elements.write.addEventListener('click', () => writeScript());
+  $('#sft-export').addEventListener('click', () => exportTrainingData());
   elements.speak.addEventListener('click', () => speakText());
   elements.stop.addEventListener('click', () => stopAll());
   elements.perform.addEventListener('click', () => performPayload());
@@ -638,7 +686,7 @@ function bindInterface() {
   elements.glasses.addEventListener('change', () => actor?.setGlasses(elements.glasses.checked));
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') stopAll();
-    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); askModel(); }
+    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); if (event.shiftKey) writeScript(); else askModel(); }
   });
 }
 
@@ -649,8 +697,10 @@ function buildPipeline() {
     face: { setExpression, blink: () => actor.blink() },
     onWarning: addWarning,
   });
+  performer.stage = actor.stageBody;
   actor.onCharacterChange((character) => {
     performer.setPuppet(actor.puppet);
+    performer.stage = actor.stageBody;
     applyCharacterUi(character);
   });
   director = new PerformanceDirector({
@@ -667,6 +717,7 @@ function buildPipeline() {
     config: { ...(config.llm || {}), baseUrl: '/api/llm/none/v1', toolMode: 'inline' },
     transport: liveTransport,
     director,
+    getSet: () => (production && (production.set.props.length || production.set.marks.length) ? describeSet(production.set) : null),
     chunking: config.speech?.chunking,
     onEvent: onEngineEvent,
   });
@@ -684,6 +735,22 @@ function buildPipeline() {
 let lastFrame = 0;
 let fps = 0; let fpsFrames = 0; let fpsSince = 0;
 
+/** Props that move: from the bake being shown, else from what the live body carries and has put down. */
+function followProps() {
+  if (!propLayer || !actor?.puppet) return;
+  let states = null;
+  if (actor.playback) states = actor.playback.track.propsAt(actor.playback.time);
+  else if (actor.stageBody && (actor.stageBody.held || actor.stageBody.drops.length)) {
+    states = new Map();
+    for (const drop of actor.stageBody.drops) states.set(drop.prop, { position: drop.position, yaw: drop.yaw });
+    if (actor.stageBody.held) states.set(actor.stageBody.held.prop, { hand: actor.stageBody.held.side });
+  }
+  if (!states && !propLayer.following) return;
+  propLayer.following = Boolean(states?.size);
+  const { rig } = actor.puppet;
+  propLayer.follow(states, { l: rig.bones[rig.index.hand_l], r: rig.bones[rig.index.hand_r] });
+}
+
 function frame(timestamp) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.06, lastFrame ? (timestamp - lastFrame) / 1000 : 1 / 60);
@@ -694,6 +761,8 @@ function frame(timestamp) {
   player.update();
   performer?.update(clock);
   actor?.update(dt, clock);
+  if (actor && view) view.setRoot(actor.root);
+  followProps();
   view?.render();
 }
 
@@ -723,11 +792,22 @@ async function boot() {
     audioSync = new AudioSync({ actor, playback: audioPlayback, getClips: audioClips });
     timeline = new Timeline({ root: elements.timeline, production, actor, getClips: audioClips, onSelect: (id) => scriptEditor?.select(id, { fromTimeline: true }) });
     audioPanel = new AudioPanel({ elements: { on: $('#audio-on'), mixer: $('#mixer'), stock: $('#stock'), clips: $('#audio-clips'), note: $('#audio-note') }, production, playback: audioPlayback, sync: audioSync, actor });
+    actor.findTarget = (id) => production.findTarget(id);
+    actor.onPlayback(() => { view.setRoot(actor.root); followProps(); });         // a seek moves him at once, even before the next frame (an export seeks frame by frame)
+    new SetPanel({ lights: $('#set-lights'), cameras: $('#set-cameras'), add: $('#set-add-camera'), reset: $('#set-reset-lights'), note: $('#set-note'), backdrop: { url: $('#backdrop-url'), set: $('#backdrop-set'), clear: $('#backdrop-clear') }, v3File: $('#v3-file'), production, view, actor });
+    propLayer = new PropLayer(view, { onMove: (id, [x, z]) => production.updateProp(id, { position: [x, 0, z] }), onPick: (id) => propPanel.select(id), onMovePoint: (pathId, index, [x, z]) => { const path = production.set.paths.find((item) => item.id === pathId); if (path) { const points = path.points.map((p) => [...p]); points[index] = [x, z]; production.updatePath(pathId, { points }); } } });
+    const propPanel = new PropPanel({ type: $('#prop-type'), add: $('#prop-add'), addMark: $('#mark-add'), addPath: $('#path-add'), sockets: $('#prop-sockets'), list: $('#prop-list'), note: $('#prop-note'), production, layer: propLayer });
+    followSet({ production, view, actor, enabled: () => $('#set-follow').checked });
     scriptEditor = new ScriptEditor({
       root: $('#script-editor'), production,
       onRebake: () => timeline.bake(),
       onSelect: (id) => { timeline.select(id); const span = production.track?.beats.find((beat) => beat.id === id); if (span && actor.playback) actor.seek(span.start); },
       importBench: () => { try { return normalizeBenchBeats(elements.beatsJson.value); } catch (error) { setStatus(`Test bench JSON: ${error.message}`, true); return null; } },
+    });
+    scriptWriter = new ScriptWriter({
+      config: { ...(config.llm || {}), baseUrl: '/api/llm/none/v1', toolMode: 'inline' },
+      transport: liveTransport, script: production.script,
+      getSet: () => (production.set.props.length || production.set.marks.length ? describeSet(production.set) : null),
     });
     await loadProviders();
     elements.loading.classList.add('hidden');
@@ -736,8 +816,8 @@ async function boot() {
     setStatus('Ready • the test bench and demos need no server');
     const debugMenu = mountDebug();
     window.studio = {
-      actor, view, director, performer, production, timeline, scriptEditor, exportVideo, audioPlayback, audioSync, audioPanel,
-      perform: performPayload, startDemo, ask: askModel, speak: speakText, stop: stopAll,
+      actor, view, director, performer, production, timeline, propLayer, propPanel, scriptEditor, exportVideo, audioPlayback, audioSync, audioPanel,
+      perform: performPayload, startDemo, ask: askModel, write: writeScript, speak: speakText, stop: stopAll,
       setCharacter: switchCharacter, providers: () => providers,
       events: eventLog,
       actions: debugMenu,

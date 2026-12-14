@@ -4,13 +4,15 @@
 //     script: [beats with ids],
 //     speech: { version, entries }      the speech cache: clip refs (audio url, duration, mouth cues, words)
 //     audio:  [{ id, lane, url, start, duration, gain, name }]   the music and sound-effect lane
-//     stage:  { character, voice, speed, motionAmount, fps, seed } }
+//     stage:  { character, voice, speed, motionAmount, fps, seed },
+//     set:    { lights, cameras, cuts }          the set (studio/set.js); older files without it get the defaults }
 //
 // Bakes are never saved: they are rebuilt on load, and the same script,
 // speech, seed and frame rate bake the same frames. Projects go through v3's
 // existing /api/projects routes (or the dev server's twin) under the suffix
 // `.studio4.json`, with none of v3's marker words near the top of the file, so
 // v3 lists them as "not a project" and never opens them.
+import { normalizeSet, cloneSet } from './set.js';
 import { SpeechCache } from './speech-resolver.js';
 
 export const PROJECT_FORMAT = 'studiov4_project';
@@ -22,7 +24,7 @@ export function projectFilename(name) {
   return `${base || 'untitled'}${PROJECT_SUFFIX}`;
 }
 
-export function serializeProject({ name, script, speech, audio = [], stage, now = new Date() }) {
+export function serializeProject({ name, script, speech, audio = [], stage, set = null, now = new Date() }) {
   return {
     format: PROJECT_FORMAT,
     version: PROJECT_VERSION,
@@ -32,6 +34,7 @@ export function serializeProject({ name, script, speech, audio = [], stage, now 
     script: script.list(),
     speech: speech.toJSON(),
     audio: audio.map((clip) => ({ ...clip })),
+    ...(set ? { set: cloneSet(set) } : {}),
   };
 }
 
@@ -42,7 +45,7 @@ export function parseProject(json) {
   if (json.version !== PROJECT_VERSION) return { ok: false, error: `Project version ${json.version} is not supported (this studio reads version ${PROJECT_VERSION}).` };
   if (!Array.isArray(json.script)) return { ok: false, error: 'The project has no script.' };
   const script = json.script.filter((beat) => beat && typeof beat === 'object' && !Array.isArray(beat));
-  return { ok: true, project: { name: String(json.name || 'Untitled'), script, speech: SpeechCache.fromJSON(json.speech), audio: (Array.isArray(json.audio) ? json.audio : []).filter((clip) => clip && typeof clip.url === 'string' && ['sfx', 'music'].includes(clip.lane)), stage: json.stage && typeof json.stage === 'object' ? json.stage : {} } };
+  return { ok: true, project: { name: String(json.name || 'Untitled'), script, speech: SpeechCache.fromJSON(json.speech), audio: (Array.isArray(json.audio) ? json.audio : []).filter((clip) => clip && typeof clip.url === 'string' && ['sfx', 'music'].includes(clip.lane)), stage: json.stage && typeof json.stage === 'object' ? json.stage : {}, set: normalizeSet(json.set) } };
 }
 
 /** The project routes of the studio server. `fetchImpl` is injectable for tests. */

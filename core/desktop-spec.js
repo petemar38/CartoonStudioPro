@@ -58,6 +58,8 @@ export const STANCES = Object.freeze({
   pull: Object.freeze(both({ 'torso.bend': -3, 'hips.bend': -2, 'head.nod': 6, 'shoulder_S.forward': 10 })),
   // (Seen from the front: what bends toward the viewer hardly shows, so the jump is posed sideways - arms and knees out.)
   crouch: Object.freeze(both({ 'hips.y': -0.14, 'torso.bend': 26, 'hips.bend': 8, 'head.nod': -14, 'arm_S.forward': -18, 'arm_S.out': 30, 'elbow_S.bend': 55 })),
+  // (Studio: bending down to a prop on the floor; his arms are short, so the hips drop and the back folds.)
+  stoop: Object.freeze(both({ 'hips.y': -0.16, 'torso.bend': 50, 'hips.bend': 24, 'head.nod': -22, 'arm_S.forward': 10 })),
   rise: Object.freeze(both({ 'torso.bend': -6, 'head.nod': -10, 'arm_S.forward': 160, 'arm_S.out': 20, 'elbow_S.bend': 12, 'leg_S.forward': 12, 'leg_S.out': 9, 'knee_S.bend': 28, 'foot_S.bend': -30 })),
   tuck: Object.freeze(both({ 'torso.bend': 8, 'arm_S.forward': 40, 'arm_S.out': 58, 'elbow_S.bend': 28, 'leg_S.forward': 55, 'leg_S.out': 24, 'knee_S.bend': 95, 'foot_S.bend': -10 })),
   // Coming down: legs out under him to meet the ground (his soles are where he lands when he lands), arms out for balance.

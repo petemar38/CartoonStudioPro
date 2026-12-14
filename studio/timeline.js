@@ -27,6 +27,11 @@ export function layoutBeats(beats, pixelsPerSecond, sayOf = () => '') {
   }));
 }
 
+/** Markers for the camera lane: one per cut, labelled with the camera's name. */
+export function layoutCuts(cuts, cameras, pixelsPerSecond) {
+  return cuts.map((cut) => ({ time: cut.time, left: cut.time * pixelsPerSecond, camera: cut.camera, label: cameras.find((camera) => camera.id === cut.camera)?.name || cut.camera }));
+}
+
 /** Block geometry for the audio lane (speech clips, sound effects, music). */
 export function layoutAudio(clips, pixelsPerSecond) {
   return clips.map((clip) => ({ id: clip.id, lane: clip.lane, start: clip.start, left: clip.start * pixelsPerSecond, width: Math.max(4, clip.duration * pixelsPerSecond), label: clip.name || clip.text || clip.lane, movable: clip.lane !== 'speech' }));
@@ -87,11 +92,12 @@ export class Timeline {
       <div class="tl-scroll" data-tl="scroll"><div class="tl-canvas" data-tl="canvas">
         <div class="tl-ruler" data-tl="ruler"></div>
         <div class="tl-lane" data-tl="lane" aria-label="Beats"></div>
+        <div class="tl-lane tl-cuts" data-tl="cuts" aria-label="Camera cuts"></div>
         <div class="tl-lane tl-audio" data-tl="audio" aria-label="Audio"></div>
         <div class="tl-playhead" data-tl="playhead"></div>
       </div></div>`;
     const q = (name) => this.root.querySelector(`[data-tl="${name}"]`);
-    this.el = Object.fromEntries(['bake', 'start', 'play', 'time', 'scrub', 'total', 'zoom', 'live', 'status', 'scroll', 'canvas', 'ruler', 'lane', 'audio', 'playhead'].map((name) => [name, q(name)]));
+    this.el = Object.fromEntries(['bake', 'start', 'play', 'time', 'scrub', 'total', 'zoom', 'live', 'status', 'scroll', 'canvas', 'ruler', 'lane', 'cuts', 'audio', 'playhead'].map((name) => [name, q(name)]));
 
     this.el.bake.addEventListener('click', () => this.bake());
     this.el.play.addEventListener('click', () => this.toggle());
@@ -185,6 +191,15 @@ export class Timeline {
     this.el.ruler.replaceChildren(...(track ? rulerTicks(duration, this.pixelsPerSecond) : []).map((tick) => {
       const node = document.createElement('span');
       node.className = 'tl-tick'; node.style.left = `${tick.left}px`; node.textContent = tick.label;
+      return node;
+    }));
+    this.el.cuts.replaceChildren(...layoutCuts(this.production.set.cuts, this.production.set.cameras, this.pixelsPerSecond).map((cut) => {
+      const node = document.createElement('div');
+      node.className = 'tl-cut';
+      node.dataset.cut = String(cut.time);
+      node.style.left = `${cut.left}px`;
+      node.title = `Cut to ${cut.label} at ${cut.time.toFixed(2)} s`;
+      node.textContent = cut.label;
       return node;
     }));
     const audioBlocks = layoutAudio(this.getClips(), this.pixelsPerSecond);

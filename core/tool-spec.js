@@ -3,6 +3,7 @@
 // generated from core/puppet-spec.js so they cannot drift from the validator.
 import { PARTS, PAIRED_PARTS, CHANNELS, REACH_TARGETS, EXPRESSIONS, EASES } from './puppet-spec.js';
 import { ACT_VERBS } from './desktop-spec.js';
+import { STAGE_VERBS } from './stage-protocol.js';
 
 export const TOOL_NAME = 'perform';
 
@@ -34,11 +35,27 @@ function actSchema() {
   };
 }
 
+/** The `act` parameter on the studio floor: walk, turn, sit, stand, grab, release, stop (only offered while a [set] line is sent). */
+function stageActSchema() {
+  return {
+    type: 'object',
+    description: 'Move about the room; see the [set] line for the props, marks and paths you can go to.',
+    properties: {
+      do: { type: 'string', enum: [...STAGE_VERBS] },
+      to: { description: 'An id from [set] (chair1, chair1.entry, mark1, path1; for sit a chair, for grab a ball or crate, for release a table or mark), "left" | "center" | "right" | "front" | "back", or [x, z]; for turn also "viewer".', anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'number' } }] },
+      face: { description: 'How to stand when you arrive: "viewer", "keep", or degrees. Without it you face the way a prop or mark faces, else the viewer.', anyOf: [{ type: 'string' }, { type: 'number' }] },
+      speed: { type: 'number', description: '0.4 (slow) .. 1.8 (fast); 1 is a normal walk.' },
+    },
+    required: ['do'],
+  };
+}
+
 /**
  * OpenAI-style tool definition for the `perform` function.
  * @param options.desktop  true while Cornelius is out on the desktop: adds the `act` parameter
+ * @param options.set      true while a [set] line is sent: adds the stage `act` parameter (walk, turn, stop)
  */
-export function buildToolDefinition({ desktop = false } = {}) {
+export function buildToolDefinition({ desktop = false, set = false } = {}) {
   const number = { type: 'number' };
   const dofProperties = {};
   for (const [part, dofs] of Object.entries(PARTS)) for (const dof of dofs) dofProperties[dof] ||= { ...number };
@@ -73,7 +90,7 @@ export function buildToolDefinition({ desktop = false } = {}) {
             },
           },
           wait: { type: 'number', description: 'Extra pause in seconds after the sentence.' },
-          ...(desktop ? { act: actSchema() } : {}),
+          ...(desktop ? { act: actSchema() } : set ? { act: stageActSchema() } : {}),
         },
       },
     },
@@ -116,6 +133,26 @@ export function buildDesktopPrompt() {
   ].join('\n');
 }
 
+/** Examples of acts, shown after the [set] line's rules. Ids refer to a typical set (chair1, table1, ball1, tv1, mark1); tests keep them valid. */
+export const STAGE_EXAMPLES = Object.freeze([
+  { say: 'Let me go and see what that is.', face: 'focused', act: { do: 'walk', to: 'table1' } },
+  { say: 'Mind if I sit?', face: 'happy', act: { do: 'sit', to: 'chair1' } },
+  { say: 'Right, enough lounging.', act: [{ do: 'stand' }, { do: 'look', to: 'ball1' }] },
+  { say: 'This one is mine now.', face: 'happy', act: { do: 'grab', to: 'ball1' } },
+  { say: 'There. Tidy.', act: { do: 'release', to: 'table1' } },
+  { say: 'And what are they showing on the telly?', act: { do: 'look', to: 'tv1' } },
+  { say: 'Back to you.', act: [{ do: 'walk', to: 'mark1', face: 'viewer' }, { do: 'look', to: 'ahead' }] },
+]);
+
+/** Prompt line for the "[set] ..." context line (the studio's props, marks and where you stand). */
+export const SET_PROMPT = [
+  'A [set] line describes the room you are in: the floor size (x grows to the right, z toward the viewer), where you stand, and the props, marks and paths by id with where they are and which way they face. Talk about them by name and by where they are relative to you; do not invent props that are not listed.',
+  'To move, add "act" to a beat: {"do": "walk", "to": <where>} - an id from the line (chair1 stops at its entry point, facing it; mark1; path1 follows the path), "left", "center", "right", "front", "back" or [x, z] in metres; "face": "viewer" to turn to the viewer on arrival. {"do": "turn", "to": <id or "viewer">} turns on the spot. {"do": "stop"}.',
+  'Chairs: {"do": "sit", "to": "chair1"} walks to the chair and sits; {"do": "stand"} gets up (walking anywhere from a chair stands you up first). Props with a hand socket (a ball, a crate): {"do": "grab", "to": "ball1"} walks there and picks it up; {"do": "release", "to": "table1"} carries it over and sets it on the table (a mark, [x, z] or nothing at all puts it down on the floor). You carry one thing at a time. {"do": "look", "to": <id | "viewer" | "left" | [x, z]>} turns your head and eyes (and a little of your body) toward it and keeps them there while you move; {"do": "look", "to": "ahead"} lets go.',
+  `Examples: ${STAGE_EXAMPLES.map((example) => JSON.stringify(example)).join(' ')}`,
+  'You talk while you walk; the next beat starts when you have arrived. One act per beat.',
+].join('\n');
+
 /** Prompt line for the "[mood] ..." context line (sent while the mood network runs and config.mood.inPrompt is on). */
 export const MOOD_PROMPT = 'A [mood] line says how you feel right now (core of it: energy, how pleased you are, boredom). Let it color what you say and how you move - shorter and slower when sleepy or tired, curt when put out or grumpy, warmer and livelier when cheerful, fidgety and keen for something to do when bored - without naming the mood. Still do what you are asked.';
 
@@ -125,7 +162,7 @@ export const MOOD_PROMPT = 'A [mood] line says how you feel right now (core of i
  * @param options.desktop  true while Cornelius is out on the desktop: adds the section on "act"
  * @param options.mood     true when the user message carries a "[mood] ..." line
  */
-export function buildProtocolPrompt(mode = 'native', { desktop = false, mood = false } = {}) {
+export function buildProtocolPrompt(mode = 'native', { desktop = false, mood = false, set = false } = {}) {
   const how = mode === 'inline'
     ? 'Reply ONLY with JSON objects, one per sentence, one per line: {"say": "...", "face": "...", "motions": [...]}.'
     : `For every sentence call the ${TOOL_NAME} tool: ${TOOL_NAME}({"say": "...", "face": "...", "motions": [...]}). One call per sentence.`;
@@ -142,9 +179,21 @@ export function buildProtocolPrompt(mode = 'native', { desktop = false, mood = f
     ...EXAMPLES.map((example) => JSON.stringify(example)),
     'Keep sentences short and spoken-style. Use 0-4 motions per sentence.',
     ...(mood ? [MOOD_PROMPT] : []),
+    ...(set ? [SET_PROMPT] : []),
     ...(desktop ? ['', buildDesktopPrompt()] : []),
   ].join('\n');
 }
 
 export const PROTOCOL_EXAMPLES = Object.freeze(EXAMPLES);
 export const DESKTOP_PROTOCOL_EXAMPLES = Object.freeze(DESKTOP_EXAMPLES);
+
+/**
+ * For the studio's script writer (studio/script-writer.js): the model is not chatting, it is writing the next beats of a
+ * scene. The user's message is a direction; a [script] line shows the beats so far so the scene carries on from there.
+ */
+export const SCRIPT_WRITER_PROMPT = [
+  'You are writing the next beats of a short scene for the puppet Cornelius, not chatting. The user gives a direction; answer with only the beats that carry it out (usually 2 to 8), in the format below. Never answer in prose.',
+  'A [script] line lists the last beats already written (b3: "Line spoken" [acts]) and where Cornelius is; carry on from there and do not repeat them. Cornelius speaks in the first person, dry and brief; each beat is one sentence, spoken-style.',
+  'Make things happen on the stage with "act" when the direction calls for it (walking somewhere, sitting, picking something up, looking at something), as the [set] line explains; use only ids that are listed. A beat without an act is just talk.',
+  'Do not describe actions in the spoken text ("I walk over") unless it is natural for him to say; let the act do it. Keep faces fitting the line. Stop when the direction is carried out.',
+].join('\n');

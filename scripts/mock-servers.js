@@ -17,7 +17,7 @@
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { matchDemoScene } from '../core/demo-script.js';
+import { matchDemoScene, setScene } from '../core/demo-script.js';
 import { scriptToSseFrames } from '../core/mock-llm.js';
 import { createProceduralSpeech } from '../renderer/visemes.js';
 
@@ -76,7 +76,8 @@ export function startMockLlm({ port = 8080, tokensPerSecond = 25, style = null, 
         return;
       }
       const lastUser = [...body.messages].reverse().find((message) => message.role === 'user');
-      const scene = matchDemoScene(typeof lastUser?.content === 'string' ? lastUser.content : '', state.counter);
+      const userText = typeof lastUser?.content === 'string' ? lastUser.content : '';
+      const scene = setScene(userText) || matchDemoScene(userText, state.counter);
       state.counter += 1;
       const reply = { ...scene.reply };
       // On the desktop the mock reads the [stage] line as a model would: where the demo's own window is not on the
@@ -85,7 +86,7 @@ export function startMockLlm({ port = 8080, tokensPerSecond = 25, style = null, 
       const stageLine = lines.find((line) => line.startsWith('[stage]'));
       if (scene.stage && stageLine && !/Cornelius demo window/.test(stageLine)) {
         const listed = [...stageLine.matchAll(/(?:^|[:;] )(\d+) "([^"]+)"/g)].map((match) => match[2]);
-        const said = lines.filter((line) => !/^\[(desktop|stage)\]/.test(line)).join(' ').toLowerCase();
+        const said = lines.filter((line) => !/^\[(desktop|stage|script)\]/.test(line)).join(' ').toLowerCase();
         const named = listed.find((title) => title.toLowerCase().split(/[^a-z0-9]+/).some((word) => word.length >= 4 && said.includes(word)));
         const target = named || listed[0];
         if (target) {

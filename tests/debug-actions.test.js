@@ -78,7 +78,7 @@ test('the action list covers every scene, gesture, expression, view and characte
   for (const expression of EXPRESSIONS) assert.ok(ids.includes(`face.${expression}`));
   for (const name of Object.keys(CAMERA_VIEWS)) assert.ok(ids.includes(`camera.${name}`));
   for (const character of CHARACTERS) assert.ok(ids.includes(`character.${character.id}`));
-  for (const id of ['script.sample', 'script.resolve', 'script.bake', 'script.play', 'script.pause', 'script.scrub', 'script.live', 'project.save', 'project.list', 'project.roundtrip', 'audio.add-sfx', 'audio.clear', 'audio.state', 'export.mp4']) assert.ok(ids.includes(id), id);
+  for (const id of ['script.sample', 'script.resolve', 'script.bake', 'script.play', 'script.pause', 'script.scrub', 'script.live', 'project.save', 'project.list', 'project.roundtrip', 'audio.add-sfx', 'audio.clear', 'audio.state', 'export.mp4', 'set.dim-key', 'set.reset-lights', 'set.save-camera', 'set.demo-cuts', 'set.clear-cuts', 'set.print', 'prop.add-chair', 'prop.add-tv', 'prop.add-mark', 'prop.add-path', 'prop.sockets', 'prop.targets', 'prop.clear', 'prop.tv-image', 'set.import-v3-sample', 'set.backdrop', 'set.backdrop-clear', 'walk.center', 'walk.prop', 'walk.path', 'walk.turn', 'walk.stop', 'walk.script']) assert.ok(ids.includes(id), id);
   for (const action of actions) {
     assert.match(action.id, /^[a-z]+\.[a-z0-9_-]+$/, action.id);
     assert.ok(action.group && action.label && typeof action.run === 'function', action.id);
